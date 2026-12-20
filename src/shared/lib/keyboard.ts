@@ -41,6 +41,10 @@ export function isEditableTarget(target: EventTarget | null): boolean {
     return true;
   }
 
+  if (element.closest(EDITABLE_ROLES_SELECTOR) !== null) {
+    return true;
+  }
+
   const contentEditableHost = element.closest("[contenteditable]");
   if (contentEditableHost) {
     const attr = contentEditableHost.getAttribute("contenteditable")?.trim().toLowerCase();
@@ -56,7 +60,7 @@ export function isEditableTarget(target: EventTarget | null): boolean {
     return true;
   }
 
-  return element.closest(EDITABLE_ROLES_SELECTOR) !== null;
+  return false;
 }
 
 function getOpenModalDialogs(root?: Document | Element | null): Element[] {
@@ -70,7 +74,7 @@ function getOpenModalDialogs(root?: Document | Element | null): Element[] {
     if (el.getAttribute("data-state") === "closed") {
       return false;
     }
-    if (el.getAttribute("aria-hidden") === "true") {
+    if (el.getAttribute("aria-hidden") === "true" || el.closest('[aria-hidden="true"]') !== null) {
       return false;
     }
     if (el.hasAttribute("hidden") || el.closest("[hidden]") !== null) {

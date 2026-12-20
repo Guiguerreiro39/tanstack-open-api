@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { THEME_COLORS } from "@/shared/lib/theme";
 
 const HEX_LITERAL_REGEX = /#[0-9a-fA-F]{3,8}\b/g;
 const HEX_UTILITY_REGEX =
@@ -51,7 +52,7 @@ function parseOklch(value: string): [number, number, number] {
   return [L, C, H];
 }
 
-function oklchToRelativeLuminance(value: string): number {
+function oklchToLinearSrgb(value: string): [number, number, number] {
   const [L, C, H] = parseOklch(value);
   const rad = (H * Math.PI) / 180;
   const a = C * Math.cos(rad);
@@ -70,7 +71,22 @@ function oklchToRelativeLuminance(value: string): number {
   const g = clamp(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
   const blue = clamp(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s);
 
+  return [r, g, blue];
+}
+
+function oklchToRelativeLuminance(value: string): number {
+  const [r, g, blue] = oklchToLinearSrgb(value);
   return 0.2126 * r + 0.7152 * g + 0.0722 * blue;
+}
+
+function oklchToSrgbHex(value: string): string {
+  const [r, g, blue] = oklchToLinearSrgb(value);
+  const linearToSrgb = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+  const toHex = (c: number) =>
+    Math.round(Math.min(1, Math.max(0, linearToSrgb(c))) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(blue)}`;
 }
 
 function contrastRatioOklch(fg: string, bg: string): number {
@@ -275,6 +291,36 @@ describe("Theme Hygiene & Single-Source Tokens", () => {
     }
 
     expect(failures).toEqual([]);
+  });
+
+  it("keeps THEME_COLORS in theme.ts synchronized with OKLCH --background tokens in theme.css", () => {
+    const content = readFileSync(themeCssPath, "utf8");
+    const warmTokens = extractCssBlockTokens(
+      content,
+      /:root\s*,\s*\[data-theme="warm-tactile"\]\s*\{([^}]*)\}/,
+    );
+    const editorialTokens = extractCssBlockTokens(
+      content,
+      /\[data-theme="editorial-slate"\]\s*\{([^}]*)\}/,
+    );
+    const brutalistTokens = extractCssBlockTokens(
+      content,
+      /\[data-theme="neo-brutalist"\]\s*\{([^}]*)\}/,
+    );
+    const darkTokens = extractCssBlockTokens(content, /\.dark\s*\{([^}]*)\}/);
+
+    expect(THEME_COLORS.light["warm-tactile"].toLowerCase()).toBe(
+      oklchToSrgbHex(resolveCssToken("--background", warmTokens)),
+    );
+    expect(THEME_COLORS.light["editorial-slate"].toLowerCase()).toBe(
+      oklchToSrgbHex(resolveCssToken("--background", editorialTokens)),
+    );
+    expect(THEME_COLORS.light["neo-brutalist"].toLowerCase()).toBe(
+      oklchToSrgbHex(resolveCssToken("--background", brutalistTokens)),
+    );
+    expect(THEME_COLORS.dark.toLowerCase()).toBe(
+      oklchToSrgbHex(resolveCssToken("--background", darkTokens)),
+    );
   });
 
   it("forbids transition-all across source files in favor of targeted transitions", () => {

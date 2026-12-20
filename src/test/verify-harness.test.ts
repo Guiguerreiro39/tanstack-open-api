@@ -81,14 +81,21 @@ function parseMultipartFile(
 
 async function runVerify(
   args: string[],
-  envOverrides: Record<string, string>,
+  envOverrides: Record<string, string | undefined>,
 ): Promise<{ status: number; stdout: string; stderr: string }> {
   const scriptPath = resolve(process.cwd(), ".agents/skills/verify-tanstack-open-api/verify.sh");
   // biome-ignore lint/style/noProcessEnv: subprocess integration test requires inheriting PATH/Node env
-  const baseEnv = process.env;
+  const mergedEnv: NodeJS.ProcessEnv = { ...process.env };
+  for (const [key, value] of Object.entries(envOverrides)) {
+    if (value === undefined) {
+      delete mergedEnv[key];
+    } else {
+      mergedEnv[key] = value;
+    }
+  }
   try {
     const { stdout, stderr } = await execFileAsync("/bin/bash", [scriptPath, ...args], {
-      env: { ...baseEnv, ...envOverrides },
+      env: mergedEnv,
       timeout: 120_000,
     });
     return { status: 0, stdout, stderr };
@@ -644,4 +651,55 @@ describe("Executable Verification Harness (verify.sh)", () => {
       rmSync(isolatedRoot, { recursive: true, force: true });
     }
   });
+
+  it("reads recorded server.port in doctor and drive when VERIFY_PORT and PORT are unset", async () => {
+    const customPort = await getFreePort();
+    const isolatedRoot = mkdtempSync(join(tmpdir(), "verify-harness-portfile-"));
+    const customStateDir = join(isolatedRoot, "state");
+    const customEvidenceRoot = join(isolatedRoot, "evidence");
+    const launchEnv = {
+      VERIFY_HOST: "127.0.0.1",
+      VERIFY_PORT: String(customPort),
+      API_INTERNAL_URL: upstreamUrl,
+      VERIFY_STATE_DIR: customStateDir,
+      VERIFY_EVIDENCE_ROOT: customEvidenceRoot,
+      VERIFY_READY_TIMEOUT: "20",
+    };
+    const unsetPortEnv = {
+      VERIFY_HOST: "127.0.0.1",
+      VERIFY_PORT: undefined,
+      PORT: undefined,
+      API_INTERNAL_URL: upstreamUrl,
+      VERIFY_STATE_DIR: customStateDir,
+      VERIFY_EVIDENCE_ROOT: customEvidenceRoot,
+    };
+
+    try {
+      const launchRes = await runVerify(["launch"], launchEnv);
+      expect(launchRes.status, `${launchRes.stdout}\n${launchRes.stderr}`).toBe(0);
+      expect(readFileSync(join(customStateDir, "server.port"), "utf8").trim()).toBe(
+        String(customPort),
+      );
+
+      const doctorRes = await runVerify(["doctor"], unsetPortEnv);
+      expect(doctorRes.status, `${doctorRes.stdout}\n${doctorRes.stderr}`).toBe(0);
+      expect(doctorRes.stdout).toContain("PASS pid");
+      expect(doctorRes.stdout).toContain("PASS health");
+      expect(doctorRes.stdout).toContain("PASS ssr");
+      expect(doctorRes.stdout).toContain("PASS api-proxy");
+
+      const driveRes = await runVerify(["drive", "showcase-and-theming"], unsetPortEnv);
+      expect(driveRes.status, `${driveRes.stdout}\n${driveRes.stderr}`).toBe(0);
+      expect(driveRes.stdout).toContain("PASS showcase-and-theming");
+
+      const runDirs = readdirSync(customEvidenceRoot).filter((name) => !name.startsWith("."));
+      expect(runDirs).toHaveLength(1);
+      const summaryMd = readFileSync(join(customEvidenceRoot, runDirs[0], "summary.md"), "utf8");
+      expect(summaryMd).toContain(`http://127.0.0.1:${customPort}`);
+      expect(summaryMd).toContain("Overall: **PASS**");
+    } finally {
+      await runVerify(["cleanup"], unsetPortEnv);
+      rmSync(isolatedRoot, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

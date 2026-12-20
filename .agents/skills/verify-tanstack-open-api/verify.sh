@@ -7,6 +7,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 
+PORT_EXPLICIT="0"
+if [ -n "${VERIFY_PORT:-}" ] || [ -n "${PORT:-}" ]; then
+  PORT_EXPLICIT="1"
+fi
+
 VERIFY_HOST="${VERIFY_HOST:-127.0.0.1}"
 VERIFY_PORT="${VERIFY_PORT:-${PORT:-3000}}"
 API_INTERNAL_URL="${API_INTERNAL_URL:-http://127.0.0.1:9999}"
@@ -29,6 +34,8 @@ LOG_FILE="${VERIFY_STATE_DIR}/server.log"
 COOKIE_JAR="${VERIFY_STATE_DIR}/cookies.jar"
 
 ALL_FEATURES="showcase-and-theming auth-and-rbac live-tasks files-upload-and-download observability-and-headers"
+FEATURE_WORK_DIR=""
+FEATURE_DELETE_URLS=""
 
 usage() {
   cat <<'EOF'
@@ -73,6 +80,79 @@ ensure_cookie_jar() {
   fi
   chmod 600 "${COOKIE_JAR}"
 }
+
+resolve_recorded_port() {
+  if [ "${PORT_EXPLICIT}" = "0" ] && [ -f "${PORT_FILE}" ]; then
+    local recorded_port
+    recorded_port="$(tr -d '[:space:]' < "${PORT_FILE}")"
+    if is_positive_int "${recorded_port}"; then
+      VERIFY_PORT="${recorded_port}"
+      BASE_URL="http://${VERIFY_HOST}:${VERIFY_PORT}"
+    fi
+  fi
+}
+
+is_known_feature() {
+  local candidate="$1"
+  case "${candidate}" in
+    ""|*[[:space:]]*) return 1 ;;
+  esac
+  case " ${ALL_FEATURES} " in
+    *" ${candidate} "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+curl_http_code() {
+  local code=""
+  code="$(curl "$@" 2>/dev/null || true)"
+  if [ -z "${code}" ]; then
+    printf '000'
+  else
+    printf '%s' "${code}"
+  fi
+}
+
+register_cleanup_delete_url() {
+  local url="$1"
+  FEATURE_DELETE_URLS="${FEATURE_DELETE_URLS}${url}
+"
+}
+
+unregister_cleanup_delete_url() {
+  local target_url="$1"
+  local remaining=""
+  local line
+  while IFS= read -r line; do
+    if [ -n "${line}" ] && [ "${line}" != "${target_url}" ]; then
+      remaining="${remaining}${line}
+"
+    fi
+  done <<EOF
+${FEATURE_DELETE_URLS}
+EOF
+  FEATURE_DELETE_URLS="${remaining}"
+}
+
+cleanup_feature_resources() {
+  local url
+  if [ -n "${FEATURE_DELETE_URLS:-}" ]; then
+    while IFS= read -r url; do
+      if [ -n "${url}" ]; then
+        curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${url}" 2>/dev/null || true
+      fi
+    done <<EOF
+${FEATURE_DELETE_URLS}
+EOF
+    FEATURE_DELETE_URLS=""
+  fi
+  if [ -n "${FEATURE_WORK_DIR:-}" ] && [ -d "${FEATURE_WORK_DIR}" ]; then
+    rm -rf "${FEATURE_WORK_DIR}"
+    FEATURE_WORK_DIR=""
+  fi
+}
+
+trap cleanup_feature_resources EXIT
 
 is_positive_int() {
   case "${1:-}" in
@@ -394,6 +474,7 @@ cmd_launch() {
 }
 
 cmd_doctor() {
+  resolve_recorded_port
   local failed=0
 
   # 1. Read-only PID check
@@ -416,7 +497,7 @@ cmd_doctor() {
   local health_body=""
   local health_tmp
   health_tmp="$(mktemp "${TMPDIR:-/tmp}/verify-doctor-health.XXXXXX")"
-  health_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o "${health_tmp}" -w '%{http_code}' "${BASE_URL}/health" 2>/dev/null || printf '000')"
+  health_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o "${health_tmp}" -w '%{http_code}' "${BASE_URL}/health")"
   health_body="$(cat "${health_tmp}" 2>/dev/null || true)"
   rm -f "${health_tmp}"
   if [ "${health_code}" = "200" ] && printf '%s' "${health_body}" | grep -q '"status":"ok"'; then
@@ -430,7 +511,7 @@ cmd_doctor() {
   local ssr_code=""
   local ssr_tmp
   ssr_tmp="$(mktemp "${TMPDIR:-/tmp}/verify-doctor-ssr.XXXXXX")"
-  ssr_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o "${ssr_tmp}" -w '%{http_code}' "${BASE_URL}/showcase" 2>/dev/null || printf '000')"
+  ssr_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o "${ssr_tmp}" -w '%{http_code}' "${BASE_URL}/showcase")"
   if [ "${ssr_code}" = "200" ] && grep -qi '<!doctype html>' "${ssr_tmp}" && grep -q 'Design System Showcase' "${ssr_tmp}"; then
     log_info "PASS ssr: GET /showcase returned 200 with valid SSR HTML"
   else
@@ -441,7 +522,7 @@ cmd_doctor() {
 
   # 4. Read-only API proxy probe (GET /api/auth/get-session must reach upstream, never 000/502/503/504)
   local proxy_code=""
-  proxy_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o /dev/null -w '%{http_code}' "${BASE_URL}/api/auth/get-session" 2>/dev/null || printf '000')"
+  proxy_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o /dev/null -w '%{http_code}' "${BASE_URL}/api/auth/get-session")"
   case "${proxy_code}" in
     200|204|401|403)
       log_info "PASS api-proxy: GET /api/auth/get-session reached upstream (HTTP ${proxy_code})"
@@ -459,7 +540,7 @@ ensure_authenticated() {
   ensure_cookie_jar
   local session_body="${VERIFY_STATE_DIR}/session-check.json"
   local session_code
-  session_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${session_body}" -w '%{http_code}' "${BASE_URL}/api/auth/get-session" 2>/dev/null || printf '000')"
+  session_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${session_body}" -w '%{http_code}' "${BASE_URL}/api/auth/get-session")"
   if [ "${session_code}" = "200" ] && json_extract "${session_body}" "user.email" >/dev/null 2>&1; then
     rm -f "${session_body}"
     return 0
@@ -475,7 +556,7 @@ ensure_authenticated() {
 
   local auth_body="${VERIFY_STATE_DIR}/auth-response.json"
   local signin_code
-  signin_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
+  signin_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
     -X POST \
     -H "Content-Type: application/json" \
     -c "${COOKIE_JAR}" \
@@ -483,7 +564,7 @@ ensure_authenticated() {
     -d "${payload}" \
     -o "${auth_body}" \
     -w '%{http_code}' \
-    "${BASE_URL}/api/auth/sign-in/email" 2>/dev/null || printf '000')"
+    "${BASE_URL}/api/auth/sign-in/email")"
   chmod 600 "${COOKIE_JAR}"
 
   if [ "${signin_code}" != "200" ] && [ "${signin_code}" != "201" ]; then
@@ -497,7 +578,7 @@ ensure_authenticated() {
     ' "${VERIFY_NAME}" "${VERIFY_EMAIL}" "${VERIFY_PASSWORD}")"
 
     local signup_code
-    signup_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
+    signup_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
       -X POST \
       -H "Content-Type: application/json" \
       -c "${COOKIE_JAR}" \
@@ -505,7 +586,7 @@ ensure_authenticated() {
       -d "${signup_payload}" \
       -o "${auth_body}" \
       -w '%{http_code}' \
-      "${BASE_URL}/api/auth/sign-up/email" 2>/dev/null || printf '000')"
+      "${BASE_URL}/api/auth/sign-up/email")"
     chmod 600 "${COOKIE_JAR}"
 
     if [ "${signup_code}" != "200" ] && [ "${signup_code}" != "201" ]; then
@@ -514,7 +595,7 @@ ensure_authenticated() {
     fi
   fi
 
-  session_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${session_body}" -w '%{http_code}' "${BASE_URL}/api/auth/get-session" 2>/dev/null || printf '000')"
+  session_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${session_body}" -w '%{http_code}' "${BASE_URL}/api/auth/get-session")"
   local ok="1"
   if [ "${session_code}" = "200" ] && json_extract "${session_body}" "user.email" >/dev/null 2>&1; then
     ok="0"
@@ -525,40 +606,39 @@ ensure_authenticated() {
 
 drive_showcase_and_theming() {
   local log_out="$1"
-  local hdr_file="${VERIFY_STATE_DIR}/showcase.hdr"
-  local html_file="${VERIFY_STATE_DIR}/showcase.html"
-  local css_hdr="${VERIFY_STATE_DIR}/showcase-css.hdr"
-  local css_body="${VERIFY_STATE_DIR}/showcase-css.body"
+  local work_dir="$2"
+  local hdr_file="${work_dir}/showcase.hdr"
+  local html_file="${work_dir}/showcase.html"
+  local css_hdr="${work_dir}/showcase-css.hdr"
+  local css_body="${work_dir}/showcase-css.body"
 
   : > "${log_out}"
   printf '=== Feature: showcase-and-theming ===\n' >> "${log_out}"
 
   local code
-  code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -D "${hdr_file}" -o "${html_file}" -w '%{http_code}' "${BASE_URL}/showcase")"
+  code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -D "${hdr_file}" -o "${html_file}" -w '%{http_code}' "${BASE_URL}/showcase")"
   printf 'GET /showcase -> HTTP %s\n' "${code}" >> "${log_out}"
-  sanitize_text_file "${hdr_file}" >> "${log_out}"
+  if [ -f "${hdr_file}" ]; then
+    sanitize_text_file "${hdr_file}" >> "${log_out}"
+  fi
 
   if [ "${code}" != "200" ]; then
     printf 'FAIL: expected HTTP 200 on /showcase\n' >> "${log_out}"
-    rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
     return 1
   fi
 
   if ! grep -qi '<!doctype html>' "${html_file}" || ! grep -q 'Design System Showcase' "${html_file}"; then
     printf 'FAIL: /showcase HTML missing DOCTYPE or Design System Showcase heading\n' >> "${log_out}"
-    rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
     return 1
   fi
 
   if ! grep -q 'name="theme-color"' "${html_file}" || ! grep -q 'name="color-scheme"' "${html_file}"; then
     printf 'FAIL: /showcase HTML missing theme-color or color-scheme meta tags\n' >> "${log_out}"
-    rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
     return 1
   fi
 
   if ! grep -q 'theme-preset' "${html_file}" || ! grep -q 'theme-mode' "${html_file}"; then
     printf 'FAIL: /showcase HTML missing inline anti-FOUC theme initialization script\n' >> "${log_out}"
-    rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
     return 1
   fi
 
@@ -566,31 +646,30 @@ drive_showcase_and_theming() {
   css_path="$(extract_css_asset_path "${html_file}" 2>/dev/null || true)"
   if [ -z "${css_path}" ]; then
     printf 'FAIL: /showcase HTML missing hashed /assets/*.css stylesheet link\n' >> "${log_out}"
-    rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
     return 1
   fi
 
   local css_code
-  css_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -D "${css_hdr}" -o "${css_body}" -w '%{http_code}' "${BASE_URL}${css_path}")"
+  css_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -D "${css_hdr}" -o "${css_body}" -w '%{http_code}' "${BASE_URL}${css_path}")"
   printf 'GET %s -> HTTP %s\n' "${css_path}" "${css_code}" >> "${log_out}"
-  sanitize_text_file "${css_hdr}" >> "${log_out}"
+  if [ -f "${css_hdr}" ]; then
+    sanitize_text_file "${css_hdr}" >> "${log_out}"
+  fi
+
+  if [ "${css_code}" != "200" ]; then
+    printf 'FAIL: expected HTTP 200 on CSS asset %s\n' "${css_path}" >> "${log_out}"
+    return 1
+  fi
 
   local cache_ctrl
   cache_ctrl="$(header_value "${css_hdr}" "cache-control")"
   local content_type
   content_type="$(header_value "${css_hdr}" "content-type")"
 
-  if [ "${css_code}" != "200" ]; then
-    printf 'FAIL: expected HTTP 200 on CSS asset %s\n' "${css_path}" >> "${log_out}"
-    rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
-    return 1
-  fi
-
   case "${content_type}" in
     *text/css*) ;;
     *)
       printf 'FAIL: unexpected CSS content-type: %s\n' "${content_type}" >> "${log_out}"
-      rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
       return 1
       ;;
   esac
@@ -599,43 +678,45 @@ drive_showcase_and_theming() {
     *immutable*) ;;
     *)
       printf 'FAIL: expected immutable Cache-Control on hashed CSS asset, got: %s\n' "${cache_ctrl}" >> "${log_out}"
-      rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
       return 1
       ;;
   esac
 
   if ! grep -q 'editorial-slate' "${css_body}" || ! grep -q 'neo-brutalist' "${css_body}" || ! grep -q 'shadow-tactile' "${css_body}"; then
     printf 'FAIL: CSS bundle missing expected theme presets or tactile tokens\n' >> "${log_out}"
-    rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
     return 1
   fi
 
   printf 'PASS: SSR /showcase, anti-FOUC meta/script, and immutable CSS bundle (%s) verified\n' "${css_path}" >> "${log_out}"
-  rm -f "${hdr_file}" "${html_file}" "${css_hdr}" "${css_body}"
   return 0
 }
 
 drive_auth_and_rbac() {
   local log_out="$1"
-  local unauth_hdr="${VERIFY_STATE_DIR}/auth-unauth.hdr"
-  local unauth_body="${VERIFY_STATE_DIR}/auth-unauth.body"
-  local me_unauth_body="${VERIFY_STATE_DIR}/auth-me-unauth.json"
-  local session_hdr="${VERIFY_STATE_DIR}/auth-session.hdr"
-  local session_body="${VERIFY_STATE_DIR}/auth-session.json"
-  local tasks_hdr="${VERIFY_STATE_DIR}/auth-tasks.hdr"
-  local tasks_body="${VERIFY_STATE_DIR}/auth-tasks.html"
-  local me_auth_body="${VERIFY_STATE_DIR}/auth-me-auth.json"
+  local work_dir="$2"
+  local unauth_hdr="${work_dir}/auth-unauth.hdr"
+  local unauth_body="${work_dir}/auth-unauth.body"
+  local me_unauth_body="${work_dir}/auth-me-unauth.json"
+  local session_hdr="${work_dir}/auth-session.hdr"
+  local session_body="${work_dir}/auth-session.json"
+  local tasks_hdr="${work_dir}/auth-tasks.hdr"
+  local tasks_body="${work_dir}/auth-tasks.html"
+  local me_auth_body="${work_dir}/auth-me-auth.json"
 
   : > "${log_out}"
   printf '=== Feature: auth-and-rbac ===\n' >> "${log_out}"
 
   # 1. Unauthenticated /tasks must redirect to /login?redirect=%2Ftasks
   local redirect_code
-  redirect_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -D "${unauth_hdr}" -o "${unauth_body}" -w '%{http_code}' "${BASE_URL}/tasks")"
-  local location_hdr
-  location_hdr="$(header_value "${unauth_hdr}" "location")"
+  redirect_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -D "${unauth_hdr}" -o "${unauth_body}" -w '%{http_code}' "${BASE_URL}/tasks")"
+  local location_hdr=""
+  if [ -f "${unauth_hdr}" ]; then
+    location_hdr="$(header_value "${unauth_hdr}" "location")"
+  fi
   printf 'Unauthenticated GET /tasks -> HTTP %s (Location: %s)\n' "${redirect_code}" "${location_hdr}" >> "${log_out}"
-  sanitize_text_file "${unauth_hdr}" >> "${log_out}"
+  if [ -f "${unauth_hdr}" ]; then
+    sanitize_text_file "${unauth_hdr}" >> "${log_out}"
+  fi
 
   case "${redirect_code}" in
     301|302|303|307|308)
@@ -643,40 +724,38 @@ drive_auth_and_rbac() {
         */login*redirect=*) ;;
         *)
           printf 'FAIL: expected Location pointing to /login?redirect=..., got: %s\n' "${location_hdr}" >> "${log_out}"
-          rm -f "${unauth_hdr}" "${unauth_body}" "${me_unauth_body}" "${session_hdr}" "${session_body}" "${tasks_hdr}" "${tasks_body}" "${me_auth_body}"
           return 1
           ;;
       esac
       ;;
     *)
       printf 'FAIL: expected 3xx redirect on unauthenticated /tasks, got HTTP %s\n' "${redirect_code}" >> "${log_out}"
-      rm -f "${unauth_hdr}" "${unauth_body}" "${me_unauth_body}" "${session_hdr}" "${session_body}" "${tasks_hdr}" "${tasks_body}" "${me_auth_body}"
       return 1
       ;;
   esac
 
   # 2. Unauthenticated /api/v1/me must return 401
   local unauth_api_code
-  unauth_api_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o "${me_unauth_body}" -w '%{http_code}' "${BASE_URL}/api/v1/me")"
+  unauth_api_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o "${me_unauth_body}" -w '%{http_code}' "${BASE_URL}/api/v1/me")"
   printf 'Unauthenticated GET /api/v1/me -> HTTP %s\n' "${unauth_api_code}" >> "${log_out}"
   if [ "${unauth_api_code}" != "401" ]; then
     printf 'FAIL: expected HTTP 401 on unauthenticated /api/v1/me\n' >> "${log_out}"
-    rm -f "${unauth_hdr}" "${unauth_body}" "${me_unauth_body}" "${session_hdr}" "${session_body}" "${tasks_hdr}" "${tasks_body}" "${me_auth_body}"
     return 1
   fi
 
   # 3. Sign in via private cookie jar (chmod 600 inside VERIFY_STATE_DIR)
   if ! ensure_authenticated; then
     printf 'FAIL: authentication failed via /api/auth/sign-in/email (and sign-up fallback)\n' >> "${log_out}"
-    rm -f "${unauth_hdr}" "${unauth_body}" "${me_unauth_body}" "${session_hdr}" "${session_body}" "${tasks_hdr}" "${tasks_body}" "${me_auth_body}"
     return 1
   fi
 
   # 4. Verify session via /api/auth/get-session
   local session_code
-  session_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -D "${session_hdr}" -o "${session_body}" -w '%{http_code}' "${BASE_URL}/api/auth/get-session")"
+  session_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -D "${session_hdr}" -o "${session_body}" -w '%{http_code}' "${BASE_URL}/api/auth/get-session")"
   printf 'Authenticated GET /api/auth/get-session -> HTTP %s\n' "${session_code}" >> "${log_out}"
-  sanitize_text_file "${session_hdr}" >> "${log_out}"
+  if [ -f "${session_hdr}" ]; then
+    sanitize_text_file "${session_hdr}" >> "${log_out}"
+  fi
 
   local user_email=""
   local user_role=""
@@ -684,43 +763,42 @@ drive_auth_and_rbac() {
   user_role="$(json_extract "${session_body}" "user.role" 2>/dev/null || printf 'member')"
   if [ "${session_code}" != "200" ] || [ -z "${user_email}" ]; then
     printf 'FAIL: expected authenticated session with user.email\n' >> "${log_out}"
-    rm -f "${unauth_hdr}" "${unauth_body}" "${me_unauth_body}" "${session_hdr}" "${session_body}" "${tasks_hdr}" "${tasks_body}" "${me_auth_body}"
     return 1
   fi
 
   # 5. Authenticated SSR GET /tasks must forward cookie header and render 200 without redirect
   local ssr_tasks_code
-  ssr_tasks_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -D "${tasks_hdr}" -o "${tasks_body}" -w '%{http_code}' "${BASE_URL}/tasks")"
+  ssr_tasks_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -D "${tasks_hdr}" -o "${tasks_body}" -w '%{http_code}' "${BASE_URL}/tasks")"
   printf 'Authenticated SSR GET /tasks -> HTTP %s\n' "${ssr_tasks_code}" >> "${log_out}"
-  sanitize_text_file "${tasks_hdr}" >> "${log_out}"
+  if [ -f "${tasks_hdr}" ]; then
+    sanitize_text_file "${tasks_hdr}" >> "${log_out}"
+  fi
   if [ "${ssr_tasks_code}" != "200" ] || ! grep -qi '<!doctype html>' "${tasks_body}"; then
     printf 'FAIL: expected HTTP 200 SSR HTML on authenticated GET /tasks\n' >> "${log_out}"
-    rm -f "${unauth_hdr}" "${unauth_body}" "${me_unauth_body}" "${session_hdr}" "${session_body}" "${tasks_hdr}" "${tasks_body}" "${me_auth_body}"
     return 1
   fi
 
   # 6. Authenticated GET /api/v1/me
   local me_code
-  me_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${me_auth_body}" -w '%{http_code}' "${BASE_URL}/api/v1/me")"
+  me_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${me_auth_body}" -w '%{http_code}' "${BASE_URL}/api/v1/me")"
   printf 'Authenticated GET /api/v1/me -> HTTP %s\n' "${me_code}" >> "${log_out}"
   if [ "${me_code}" != "200" ] || ! json_extract "${me_auth_body}" "email" >/dev/null 2>&1; then
     printf 'FAIL: expected HTTP 200 user profile on /api/v1/me\n' >> "${log_out}"
-    rm -f "${unauth_hdr}" "${unauth_body}" "${me_unauth_body}" "${session_hdr}" "${session_body}" "${tasks_hdr}" "${tasks_body}" "${me_auth_body}"
     return 1
   fi
 
   printf 'PASS: unauthenticated redirect, 401 guard, authenticated session (%s, role=%s), and SSR cookie forwarding verified\n' "${user_email}" "${user_role}" >> "${log_out}"
-  rm -f "${unauth_hdr}" "${unauth_body}" "${me_unauth_body}" "${session_hdr}" "${session_body}" "${tasks_hdr}" "${tasks_body}" "${me_auth_body}"
   return 0
 }
 
 drive_live_tasks() {
   local log_out="$1"
-  local create_body="${VERIFY_STATE_DIR}/tasks-create.json"
-  local list_body="${VERIFY_STATE_DIR}/tasks-list.json"
-  local sse_hdr="${VERIFY_STATE_DIR}/tasks-sse.hdr"
-  local sse_body="${VERIFY_STATE_DIR}/tasks-sse.body"
-  local patch_body="${VERIFY_STATE_DIR}/tasks-patch.json"
+  local work_dir="$2"
+  local create_body="${work_dir}/tasks-create.json"
+  local list_body="${work_dir}/tasks-list.json"
+  local sse_hdr="${work_dir}/tasks-sse.hdr"
+  local sse_body="${work_dir}/tasks-sse.body"
+  local patch_body="${work_dir}/tasks-patch.json"
   local task_id=""
 
   : > "${log_out}"
@@ -737,7 +815,7 @@ drive_live_tasks() {
 
   # 1. Create task
   local create_code
-  create_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
+  create_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
     -X POST \
     -H "Content-Type: application/json" \
     -b "${COOKIE_JAR}" \
@@ -750,32 +828,39 @@ drive_live_tasks() {
   task_id="$(json_extract "${create_body}" "id" 2>/dev/null || true)"
   if [ "${create_code}" != "201" ] || [ -z "${task_id}" ]; then
     printf 'FAIL: expected HTTP 201 and task id from POST /api/v1/tasks\n' >> "${log_out}"
-    rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
     return 1
   fi
+  local task_url="${BASE_URL}/api/v1/tasks/${task_id}"
+  register_cleanup_delete_url "${task_url}"
 
   # 2. List tasks and confirm created task appears
   local list_code
-  list_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${list_body}" -w '%{http_code}' "${BASE_URL}/api/v1/tasks")"
+  list_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${list_body}" -w '%{http_code}' "${BASE_URL}/api/v1/tasks")"
   printf 'GET /api/v1/tasks -> HTTP %s\n' "${list_code}" >> "${log_out}"
   if [ "${list_code}" != "200" ] || ! grep -q "${task_id}" "${list_body}"; then
     printf 'FAIL: created task %s not found in GET /api/v1/tasks\n' "${task_id}" >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/tasks/${task_id}" || true
-    rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
     return 1
   fi
 
   # 3. Short-lived SSE probe against /api/v1/tasks/live
   local sse_rc=0
-  local sse_code
-  sse_code="$(curl -sS -N --max-time 3 -b "${COOKIE_JAR}" -D "${sse_hdr}" -o "${sse_body}" -w '%{http_code}' "${BASE_URL}/api/v1/tasks/live")" || sse_rc=$?
+  local sse_code=""
+  sse_code="$(curl -sS -N --max-time 3 -b "${COOKIE_JAR}" -D "${sse_hdr}" -o "${sse_body}" -w '%{http_code}' "${BASE_URL}/api/v1/tasks/live" 2>/dev/null)" || sse_rc=$?
+  if [ -z "${sse_code}" ]; then
+    sse_code="000"
+  fi
   printf 'GET /api/v1/tasks/live (max-time=3s) -> HTTP %s (curl rc=%s)\n' "${sse_code}" "${sse_rc}" >> "${log_out}"
-  sanitize_text_file "${sse_hdr}" >> "${log_out}"
+  if [ -f "${sse_hdr}" ]; then
+    sanitize_text_file "${sse_hdr}" >> "${log_out}"
+  fi
 
   if [ "${sse_rc}" -ne 0 ] && [ "${sse_rc}" -ne 28 ]; then
     printf 'FAIL: unexpected curl exit code %s on SSE stream\n' "${sse_rc}" >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/tasks/${task_id}" || true
-    rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
+    return 1
+  fi
+
+  if [ "${sse_code}" != "200" ]; then
+    printf 'FAIL: expected HTTP 200 on /api/v1/tasks/live\n' >> "${log_out}"
     return 1
   fi
 
@@ -783,19 +868,11 @@ drive_live_tasks() {
   sse_ct="$(header_value "${sse_hdr}" "content-type")"
   local sse_buffering
   sse_buffering="$(header_value "${sse_hdr}" "x-accel-buffering")"
-  if [ "${sse_code}" != "200" ]; then
-    printf 'FAIL: expected HTTP 200 on /api/v1/tasks/live\n' >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/tasks/${task_id}" || true
-    rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
-    return 1
-  fi
 
   case "${sse_ct}" in
     *text/event-stream*) ;;
     *)
       printf 'FAIL: expected text/event-stream Content-Type, got: %s\n' "${sse_ct}" >> "${log_out}"
-      curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/tasks/${task_id}" || true
-      rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
       return 1
       ;;
   esac
@@ -804,63 +881,57 @@ drive_live_tasks() {
     no|NO) ;;
     *)
       printf 'FAIL: expected X-Accel-Buffering: no on SSE stream, got: %s\n' "${sse_buffering}" >> "${log_out}"
-      curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/tasks/${task_id}" || true
-      rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
       return 1
       ;;
   esac
 
   if ! grep -qE '^(event: init|data:)' "${sse_body}"; then
     printf 'FAIL: SSE stream did not emit expected init/data frames\n' >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/tasks/${task_id}" || true
-    rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
     return 1
   fi
 
   # 4. Toggle completion via PATCH
   local patch_code
-  patch_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
+  patch_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
     -X PATCH \
     -H "Content-Type: application/json" \
     -b "${COOKIE_JAR}" \
     -d '{"done":true}' \
     -o "${patch_body}" \
     -w '%{http_code}' \
-    "${BASE_URL}/api/v1/tasks/${task_id}")"
+    "${task_url}")"
   printf 'PATCH /api/v1/tasks/%s -> HTTP %s\n' "${task_id}" "${patch_code}" >> "${log_out}"
   local patched_done
   patched_done="$(json_extract "${patch_body}" "done" 2>/dev/null || true)"
   if [ "${patch_code}" != "200" ] || [ "${patched_done}" != "true" ]; then
     printf 'FAIL: expected PATCH to set done=true\n' >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/tasks/${task_id}" || true
-    rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
     return 1
   fi
 
   # 5. Cleanup created task via DELETE
   local del_code
-  del_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' "${BASE_URL}/api/v1/tasks/${task_id}")"
+  del_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' "${task_url}")"
   printf 'DELETE /api/v1/tasks/%s -> HTTP %s\n' "${task_id}" "${del_code}" >> "${log_out}"
   if [ "${del_code}" != "200" ] && [ "${del_code}" != "204" ]; then
     printf 'FAIL: expected HTTP 200/204 on DELETE /api/v1/tasks/%s\n' "${task_id}" >> "${log_out}"
-    rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
     return 1
   fi
+  unregister_cleanup_delete_url "${task_url}"
 
   printf 'PASS: task create/list/patch/delete and SSE /api/v1/tasks/live (X-Accel-Buffering: no) verified\n' >> "${log_out}"
-  rm -f "${create_body}" "${list_body}" "${sse_hdr}" "${sse_body}" "${patch_body}"
   return 0
 }
 
 drive_files_upload_and_download() {
   local log_out="$1"
-  local sample_file="${VERIFY_STATE_DIR}/verify-sample.txt"
-  local direct_res="${VERIFY_STATE_DIR}/files-direct.json"
-  local list_res="${VERIFY_STATE_DIR}/files-list.json"
-  local direct_dl="${VERIFY_STATE_DIR}/files-direct-dl.bin"
-  local presign_res="${VERIFY_STATE_DIR}/files-presign.json"
-  local complete_res="${VERIFY_STATE_DIR}/files-complete.json"
-  local presigned_dl="${VERIFY_STATE_DIR}/files-presigned-dl.bin"
+  local work_dir="$2"
+  local sample_file="${work_dir}/verify-sample.txt"
+  local direct_res="${work_dir}/files-direct.json"
+  local list_res="${work_dir}/files-list.json"
+  local direct_dl="${work_dir}/files-direct-dl.bin"
+  local presign_res="${work_dir}/files-presign.json"
+  local complete_res="${work_dir}/files-complete.json"
+  local presigned_dl="${work_dir}/files-presigned-dl.bin"
   local direct_id=""
   local presigned_id=""
 
@@ -878,7 +949,7 @@ drive_files_upload_and_download() {
 
   # 1. Direct multipart upload (POST /api/v1/files)
   local direct_code
-  direct_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
+  direct_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
     -X POST \
     -b "${COOKIE_JAR}" \
     -F "file=@${sample_file};filename=verify-direct.txt;type=text/plain" \
@@ -890,41 +961,38 @@ drive_files_upload_and_download() {
   direct_id="$(json_extract "${direct_res}" "id" 2>/dev/null || true)"
   if [ "${direct_code}" != "201" ] || [ -z "${direct_id}" ]; then
     printf 'FAIL: expected HTTP 201 and file id from direct upload\n' >> "${log_out}"
-    rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
     return 1
   fi
+  local direct_url="${BASE_URL}/api/v1/files/${direct_id}"
+  register_cleanup_delete_url "${direct_url}"
 
   # 2. Verify file appears in GET /api/v1/files
   local list_code
-  list_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${list_res}" -w '%{http_code}' "${BASE_URL}/api/v1/files")"
+  list_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${list_res}" -w '%{http_code}' "${BASE_URL}/api/v1/files")"
   printf 'GET /api/v1/files -> HTTP %s\n' "${list_code}" >> "${log_out}"
   if [ "${list_code}" != "200" ] || ! grep -q "${direct_id}" "${list_res}"; then
     printf 'FAIL: uploaded file %s missing from GET /api/v1/files\n' "${direct_id}" >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/files/${direct_id}" || true
-    rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
     return 1
   fi
 
   # 3. Authenticated download & byte integrity check for direct upload
   local direct_dl_code
-  direct_dl_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${direct_dl}" -w '%{http_code}' "${BASE_URL}/api/v1/files/${direct_id}/download")"
+  direct_dl_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${direct_dl}" -w '%{http_code}' "${direct_url}/download")"
   printf 'GET /api/v1/files/%s/download -> HTTP %s\n' "${direct_id}" "${direct_dl_code}" >> "${log_out}"
   if [ "${direct_dl_code}" != "200" ] || ! cmp -s "${sample_file}" "${direct_dl}"; then
     printf 'FAIL: direct download failed or bytes did not match original payload\n' >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/files/${direct_id}" || true
-    rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
     return 1
   fi
 
   # Delete direct upload file
   local direct_del_code
-  direct_del_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' "${BASE_URL}/api/v1/files/${direct_id}")"
+  direct_del_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' "${direct_url}")"
   printf 'DELETE /api/v1/files/%s -> HTTP %s\n' "${direct_id}" "${direct_del_code}" >> "${log_out}"
   if [ "${direct_del_code}" != "200" ] && [ "${direct_del_code}" != "204" ]; then
     printf 'FAIL: expected HTTP 200/204 deleting direct upload file\n' >> "${log_out}"
-    rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
     return 1
   fi
+  unregister_cleanup_delete_url "${direct_url}"
 
   # 4. Three-step presigned upload
   local presign_payload
@@ -937,7 +1005,7 @@ drive_files_upload_and_download() {
   ' "${sample_size}")"
 
   local presign_code
-  presign_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
+  presign_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
     -X POST \
     -H "Content-Type: application/json" \
     -b "${COOKIE_JAR}" \
@@ -952,9 +1020,10 @@ drive_files_upload_and_download() {
   upload_url="$(json_extract "${presign_res}" "uploadUrl" 2>/dev/null || true)"
   if [ "${presign_code}" != "201" ] || [ -z "${presigned_id}" ] || [ -z "${upload_url}" ]; then
     printf 'FAIL: expected HTTP 201 with file.id and uploadUrl from presign\n' >> "${log_out}"
-    rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
     return 1
   fi
+  local presigned_url="${BASE_URL}/api/v1/files/${presigned_id}"
+  register_cleanup_delete_url "${presigned_url}"
 
   local resolved_upload_url="${upload_url}"
   case "${upload_url}" in
@@ -965,7 +1034,7 @@ drive_files_upload_and_download() {
 
   # Step 2: Direct PUT to storage URL without auth cookies (ADR-0007)
   local put_code
-  put_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
+  put_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
     -X PUT \
     -H "Content-Type: text/plain" \
     --data-binary "@${sample_file}" \
@@ -975,71 +1044,64 @@ drive_files_upload_and_download() {
   printf 'PUT presigned storage URL -> HTTP %s\n' "${put_code}" >> "${log_out}"
   if [ "${put_code}" != "200" ] && [ "${put_code}" != "201" ] && [ "${put_code}" != "204" ]; then
     printf 'FAIL: expected 2xx on presigned storage PUT\n' >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/files/${presigned_id}" || true
-    rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
     return 1
   fi
 
   # Step 3: Complete upload
   local complete_code
-  complete_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
+  complete_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
     -X POST \
     -b "${COOKIE_JAR}" \
     -o "${complete_res}" \
     -w '%{http_code}' \
-    "${BASE_URL}/api/v1/files/${presigned_id}/complete")"
+    "${presigned_url}/complete")"
   printf 'POST /api/v1/files/%s/complete -> HTTP %s\n' "${presigned_id}" "${complete_code}" >> "${log_out}"
   local completed_status
   completed_status="$(json_extract "${complete_res}" "status" 2>/dev/null || true)"
   if [ "${complete_code}" != "200" ] || [ "${completed_status}" != "ready" ]; then
     printf 'FAIL: expected HTTP 200 and status=ready from presigned complete\n' >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/files/${presigned_id}" || true
-    rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
     return 1
   fi
 
   # Download presigned file & verify byte integrity
   local presigned_dl_code
-  presigned_dl_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${presigned_dl}" -w '%{http_code}' "${BASE_URL}/api/v1/files/${presigned_id}/download")"
+  presigned_dl_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -b "${COOKIE_JAR}" -o "${presigned_dl}" -w '%{http_code}' "${presigned_url}/download")"
   printf 'GET /api/v1/files/%s/download -> HTTP %s\n' "${presigned_id}" "${presigned_dl_code}" >> "${log_out}"
   if [ "${presigned_dl_code}" != "200" ] || ! cmp -s "${sample_file}" "${presigned_dl}"; then
     printf 'FAIL: presigned file download failed or bytes did not match original payload\n' >> "${log_out}"
-    curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null "${BASE_URL}/api/v1/files/${presigned_id}" || true
-    rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
     return 1
   fi
 
   # Cleanup presigned file
   local presigned_del_code
-  presigned_del_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' "${BASE_URL}/api/v1/files/${presigned_id}")"
+  presigned_del_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -X DELETE -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' "${presigned_url}")"
   printf 'DELETE /api/v1/files/%s -> HTTP %s\n' "${presigned_id}" "${presigned_del_code}" >> "${log_out}"
   if [ "${presigned_del_code}" != "200" ] && [ "${presigned_del_code}" != "204" ]; then
     printf 'FAIL: expected HTTP 200/204 deleting presigned file\n' >> "${log_out}"
-    rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
     return 1
   fi
+  unregister_cleanup_delete_url "${presigned_url}"
 
   printf 'PASS: direct multipart upload, 3-step presigned upload, byte-exact downloads, and cleanup verified\n' >> "${log_out}"
-  rm -f "${sample_file}" "${direct_res}" "${list_res}" "${direct_dl}" "${presign_res}" "${complete_res}" "${presigned_dl}"
   return 0
 }
 
 drive_observability_and_headers() {
   local log_out="$1"
-  local health_body="${VERIFY_STATE_DIR}/obs-health.json"
-  local probe_hdr="${VERIFY_STATE_DIR}/obs-probe.hdr"
-  local probe_body="${VERIFY_STATE_DIR}/obs-probe.json"
+  local work_dir="$2"
+  local health_body="${work_dir}/obs-health.json"
+  local probe_hdr="${work_dir}/obs-probe.hdr"
+  local probe_body="${work_dir}/obs-probe.json"
 
   : > "${log_out}"
   printf '=== Feature: observability-and-headers ===\n' >> "${log_out}"
 
   # 1. Health endpoint probe
   local health_code
-  health_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o "${health_body}" -w '%{http_code}' "${BASE_URL}/health")"
+  health_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" -o "${health_body}" -w '%{http_code}' "${BASE_URL}/health")"
   printf 'GET /health -> HTTP %s\n' "${health_code}" >> "${log_out}"
   if [ "${health_code}" != "200" ] || ! grep -q '"status":"ok"' "${health_body}"; then
     printf 'FAIL: /health did not return 200 {"status":"ok"}\n' >> "${log_out}"
-    rm -f "${health_body}" "${probe_hdr}" "${probe_body}"
     return 1
   fi
 
@@ -1050,7 +1112,7 @@ drive_observability_and_headers() {
   traceparent="$(generate_traceparent)"
 
   local probe_code
-  probe_code="$(curl -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
+  probe_code="$(curl_http_code -sS --max-time "${VERIFY_CURL_TIMEOUT}" \
     -H "X-Request-Id: ${req_id}" \
     -H "traceparent: ${traceparent}" \
     -D "${probe_hdr}" \
@@ -1059,11 +1121,12 @@ drive_observability_and_headers() {
     "${BASE_URL}/api/v1/me")"
 
   printf 'GET /api/v1/me (X-Request-Id=%s, traceparent=%s) -> HTTP %s\n' "${req_id}" "${traceparent}" "${probe_code}" >> "${log_out}"
-  sanitize_text_file "${probe_hdr}" >> "${log_out}"
+  if [ -f "${probe_hdr}" ]; then
+    sanitize_text_file "${probe_hdr}" >> "${log_out}"
+  fi
 
   if [ "${probe_code}" != "401" ]; then
     printf 'FAIL: expected structured 401 envelope on unauthenticated /api/v1/me, got HTTP %s\n' "${probe_code}" >> "${log_out}"
-    rm -f "${health_body}" "${probe_hdr}" "${probe_body}"
     return 1
   fi
 
@@ -1072,34 +1135,31 @@ drive_observability_and_headers() {
   error_code="$(json_extract "${probe_body}" "error.code" 2>/dev/null || true)"
   body_req_id="$(json_extract "${probe_body}" "error.requestId" 2>/dev/null || true)"
   local hdr_req_id=""
-  hdr_req_id="$(header_value "${probe_hdr}" "x-request-id")"
+  if [ -f "${probe_hdr}" ]; then
+    hdr_req_id="$(header_value "${probe_hdr}" "x-request-id")"
+  fi
 
   if [ -z "${error_code}" ]; then
     printf 'FAIL: 401 response missing structured error.code field\n' >> "${log_out}"
-    rm -f "${health_body}" "${probe_hdr}" "${probe_body}"
     return 1
   fi
 
   if [ -n "${hdr_req_id}" ] && [ "${hdr_req_id}" != "${req_id}" ]; then
     printf 'FAIL: echoed X-Request-Id header (%s) did not match sent (%s)\n' "${hdr_req_id}" "${req_id}" >> "${log_out}"
-    rm -f "${health_body}" "${probe_hdr}" "${probe_body}"
     return 1
   fi
 
   if [ -n "${body_req_id}" ] && [ "${body_req_id}" != "${req_id}" ]; then
     printf 'FAIL: error.requestId (%s) did not match sent X-Request-Id (%s)\n' "${body_req_id}" "${req_id}" >> "${log_out}"
-    rm -f "${health_body}" "${probe_hdr}" "${probe_body}"
     return 1
   fi
 
   if [ -z "${hdr_req_id}" ] && [ -z "${body_req_id}" ]; then
     printf 'FAIL: upstream response echoed neither X-Request-Id header nor error.requestId\n' >> "${log_out}"
-    rm -f "${health_body}" "${probe_hdr}" "${probe_body}"
     return 1
   fi
 
   printf 'PASS: /health 200, X-Request-Id (%s) & W3C traceparent correlation, and structured 4xx envelope (%s) verified\n' "${req_id}" "${error_code}" >> "${log_out}"
-  rm -f "${health_body}" "${probe_hdr}" "${probe_body}"
   return 0
 }
 
@@ -1114,27 +1174,33 @@ run_single_feature() {
   start_ms="$(now_ms)"
   local rc=0
 
+  FEATURE_WORK_DIR="$(mktemp -d "${VERIFY_STATE_DIR}/work-${feature}.XXXXXX")"
+  FEATURE_DELETE_URLS=""
+
   case "${feature}" in
     showcase-and-theming)
-      drive_showcase_and_theming "${feature_log}" || rc=$?
+      drive_showcase_and_theming "${feature_log}" "${FEATURE_WORK_DIR}" || rc=$?
       ;;
     auth-and-rbac)
-      drive_auth_and_rbac "${feature_log}" || rc=$?
+      drive_auth_and_rbac "${feature_log}" "${FEATURE_WORK_DIR}" || rc=$?
       ;;
     live-tasks)
-      drive_live_tasks "${feature_log}" || rc=$?
+      drive_live_tasks "${feature_log}" "${FEATURE_WORK_DIR}" || rc=$?
       ;;
     files-upload-and-download)
-      drive_files_upload_and_download "${feature_log}" || rc=$?
+      drive_files_upload_and_download "${feature_log}" "${FEATURE_WORK_DIR}" || rc=$?
       ;;
     observability-and-headers)
-      drive_observability_and_headers "${feature_log}" || rc=$?
+      drive_observability_and_headers "${feature_log}" "${FEATURE_WORK_DIR}" || rc=$?
       ;;
     *)
       log_error "Unknown feature: ${feature}"
+      cleanup_feature_resources
       return 1
       ;;
   esac
+
+  cleanup_feature_resources
 
   local end_ms
   end_ms="$(now_ms)"
@@ -1154,6 +1220,8 @@ run_single_feature() {
 }
 
 cmd_drive() {
+  resolve_recorded_port
+
   local target="${1:-}"
   if [ -z "${target}" ]; then
     log_error "Missing feature argument. Usage: verify.sh drive <feature|all>"
@@ -1161,18 +1229,14 @@ cmd_drive() {
   fi
 
   local features=""
-  case "${target}" in
-    all)
-      features="${ALL_FEATURES}"
-      ;;
-    showcase-and-theming|auth-and-rbac|live-tasks|files-upload-and-download|observability-and-headers)
-      features="${target}"
-      ;;
-    *)
-      log_error "Unknown feature '${target}'. Expected one of: ${ALL_FEATURES}, all"
-      exit 1
-      ;;
-  esac
+  if [ "${target}" = "all" ]; then
+    features="${ALL_FEATURES}"
+  elif is_known_feature "${target}"; then
+    features="${target}"
+  else
+    log_error "Unknown feature '${target}'. Expected one of: ${ALL_FEATURES}, all"
+    exit 1
+  fi
 
   ensure_private_state_dir
   ensure_cookie_jar

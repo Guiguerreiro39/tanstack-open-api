@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 export type ThemeMode = "system" | "light" | "dark";
+export type ResolvedThemeMode = "light" | "dark";
 export type ThemePreset = "warm-tactile" | "editorial-slate" | "neo-brutalist";
 
 export const THEME_MODE_KEY = "theme-mode";
@@ -21,7 +22,7 @@ export const THEME_COLORS: Readonly<{
 };
 
 export function getThemeColor(
-  resolvedMode: "light" | "dark",
+  resolvedMode: ResolvedThemeMode,
   preset: ThemePreset = DEFAULT_THEME_PRESET,
 ): string {
   return resolvedMode === "dark" ? THEME_COLORS.dark : THEME_COLORS.light[preset];
@@ -36,8 +37,9 @@ export const THEME_INIT_SCRIPT = `
       storedMode = window.localStorage.getItem("${THEME_MODE_KEY}");
       storedPreset = window.localStorage.getItem("${THEME_PRESET_KEY}");
     } catch (e) {}
+    var lightColors = ${JSON.stringify(THEME_COLORS.light)};
     var mode = storedMode === "light" || storedMode === "dark" || storedMode === "system" ? storedMode : "${DEFAULT_THEME_MODE}";
-    var preset = storedPreset === "warm-tactile" || storedPreset === "editorial-slate" || storedPreset === "neo-brutalist" ? storedPreset : "${DEFAULT_THEME_PRESET}";
+    var preset = storedPreset && Object.prototype.hasOwnProperty.call(lightColors, storedPreset) ? storedPreset : "${DEFAULT_THEME_PRESET}";
     var prefersDark = false;
     try {
       prefersDark = typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -51,7 +53,6 @@ export const THEME_INIT_SCRIPT = `
       root.classList.remove("dark");
     }
     root.style.colorScheme = resolved;
-    var lightColors = ${JSON.stringify(THEME_COLORS.light)};
     var themeColor = resolved === "dark" ? "${THEME_COLORS.dark}" : (lightColors[preset] || "${THEME_COLORS.light[DEFAULT_THEME_PRESET]}");
     var themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta) {
@@ -108,7 +109,18 @@ function isThemeMode(value: string | null): value is ThemeMode {
 }
 
 function isThemePreset(value: string | null): value is ThemePreset {
-  return value === "warm-tactile" || value === "editorial-slate" || value === "neo-brutalist";
+  return value !== null && Object.hasOwn(THEME_COLORS.light, value);
+}
+
+function getDarkMediaQuery(): MediaQueryList | null {
+  try {
+    if (typeof window.matchMedia === "function") {
+      return window.matchMedia("(prefers-color-scheme: dark)");
+    }
+  } catch {
+    // Fall back to null when matchMedia is unavailable or throws.
+  }
+  return null;
 }
 
 function readStorageItem(key: string): string | null {
@@ -144,34 +156,33 @@ function syncMetaTag(name: string, content: string): void {
 
 export function getThemeMode(): ThemeMode {
   if (!isBrowser()) return DEFAULT_THEME_MODE;
+  if (memoryMode !== null) {
+    return memoryMode;
+  }
   const stored = readStorageItem(THEME_MODE_KEY);
   if (isThemeMode(stored)) {
     return stored;
   }
-  return memoryMode ?? DEFAULT_THEME_MODE;
+  return DEFAULT_THEME_MODE;
 }
 
 export function getThemePreset(): ThemePreset {
   if (!isBrowser()) return DEFAULT_THEME_PRESET;
+  if (memoryPreset !== null) {
+    return memoryPreset;
+  }
   const stored = readStorageItem(THEME_PRESET_KEY);
   if (isThemePreset(stored)) {
     return stored;
   }
-  return memoryPreset ?? DEFAULT_THEME_PRESET;
+  return DEFAULT_THEME_PRESET;
 }
 
-export function resolveThemeMode(mode: ThemeMode = getThemeMode()): "light" | "dark" {
+export function resolveThemeMode(mode: ThemeMode = getThemeMode()): ResolvedThemeMode {
   if (!isBrowser()) return "light";
   if (mode === "dark") return "dark";
   if (mode === "light") return "light";
-  try {
-    if (typeof window.matchMedia === "function") {
-      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    }
-  } catch {
-    // Fall back to light mode when matchMedia is unavailable or throws.
-  }
-  return "light";
+  return getDarkMediaQuery()?.matches ? "dark" : "light";
 }
 
 export function applyTheme(
@@ -237,14 +248,7 @@ function subscribe(callback: ThemeListener): () => void {
       }
     };
 
-    let mediaQuery: MediaQueryList | null = null;
-    try {
-      if (typeof window.matchMedia === "function") {
-        mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-      }
-    } catch {
-      mediaQuery = null;
-    }
+    const mediaQuery = getDarkMediaQuery();
 
     const handleMedia = () => {
       if (getThemeMode() === "system") {
@@ -279,7 +283,7 @@ function subscribe(callback: ThemeListener): () => void {
 interface ThemeSnapshot {
   mode: ThemeMode;
   preset: ThemePreset;
-  resolvedMode: "light" | "dark";
+  resolvedMode: ResolvedThemeMode;
 }
 
 let cachedSnapshot: ThemeSnapshot = {

@@ -44,7 +44,7 @@ Single-context layout (`GLOSSARY.md` + `docs/adr/` at repo root). See `docs/agen
 
 ## Context pointers
 
-- `GLOSSARY.md`: consult when naming layers, feature slices, segments, ports, adapters, contracts, resource scopes, live queries, defects, design tokens, theme presets, field primitives, presigned uploads, coding standards, or test harnesses.
+- `GLOSSARY.md`: consult when naming layers, feature slices, segments, ports, adapters, contracts, resource scopes, live queries, defects, design tokens, theme presets, field primitives, presigned uploads, coding standards, contract dumps, verification harnesses, or test harnesses.
 - `CODING_STANDARDS.md`: consult during implementation, `code-review`, and `/interrogate` for stateful-UI review rules (route/search-param identity transitions, `validateSearch` coercion, deferred-mutation undo stores, modal/keyboard stacking, and custom listbox pointer focus).
 - `DESIGN.md`: consult when building or modifying UI components, layouts, typography, surface hierarchy, tactile shadows, or `Theme Preset`s (`src/styles/theme.css`).
 - `docs/architecture.md`: consult when editing `getRouter` / `createAppRuntime`, `customFetch` / `defineContract`, `authSessionQueryOptions`, `useLiveQuery`, `ObservabilityPort` adapters, or `server.mjs`.
