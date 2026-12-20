@@ -40,6 +40,7 @@ pnpm build         # Build production client and server bundles
 | `test:coverage` | `vitest run --project unit --coverage`  | Generate test coverage report via `@vitest/coverage-v8`                |
 | `generate:api`  | `orval`                                 | Regenerate API contracts and Effect schemas from `openapi.json`        |
 | `sync:api`      | `curl ... && orval`                     | Fetch OpenAPI spec from running `hono-open-api` and regenerate         |
+| `sync:api:dump` | `bash scripts/sync-api-dump.sh`         | Port-free Contract Dump from sibling `hono-open-api` and regenerate    |
 | `setup:ruleset` | `bash scripts/setup-github-rulesets.sh` | Idempotently provision GitHub Repository Rulesets via `gh api`         |
 
 ## Route & Feature Slice Architecture
