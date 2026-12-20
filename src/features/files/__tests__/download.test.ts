@@ -120,6 +120,29 @@ describe("Files Slice - Download API", () => {
 
       await expect(downloadFileDirect("f-missing")).rejects.toThrow(/not found/i);
     });
+
+    it("returns a Blob when downloading a JSON file with application/json content type", async () => {
+      const jsonContent = JSON.stringify({ key: "value", numbers: [1, 2, 3] });
+
+      server.use(
+        http.get("/api/v1/files/f-json-1/download", () => {
+          return new HttpResponse(jsonContent, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              "Content-Disposition": 'attachment; filename="data.json"',
+            },
+          });
+        }),
+      );
+
+      const blob = await downloadFileDirect("f-json-1", { fileName: "data.json" });
+
+      expect(blob).toBeInstanceOf(Blob);
+      expect(blob.size).toBe(jsonContent.length);
+      expect(clickedAnchors.length).toBe(1);
+      expect(clickedAnchors[0].download).toBe("data.json");
+    });
   });
 
   describe("downloadFilePresigned", () => {

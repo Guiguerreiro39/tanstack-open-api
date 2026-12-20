@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setObservabilityService } from "@/shared/observability";
 import { MockEventSource } from "@/test/mock-event-source";
 import { server } from "@/test/msw-server";
-import { useTaskLiveQuery, useTaskMutation } from "../api/tasks";
+import { createSpyObservability } from "@/test/spy-observability";
+import { useTaskLiveQuery, useTaskMutation, useTasksQuery } from "../api/tasks";
 import type { TaskItem } from "../model/tasks";
 import { LiveIndicator } from "../ui/live-indicator";
 import { TaskForm } from "../ui/task-form";
@@ -321,5 +323,49 @@ describe("Tasks Feature Slice", () => {
 
     // Immediately removed
     expect(screen.queryByText("Delete me")).not.toBeInTheDocument();
+  });
+
+  it("reports 500 InternalServerError defects to ObservabilityPort when useTasksQuery fails", async () => {
+    server.use(
+      http.get("/api/v1/tasks", () => {
+        return HttpResponse.json(
+          {
+            error: {
+              code: "INTERNAL_ERROR",
+              message: "Database down",
+              requestId: "req-err-500",
+            },
+          },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const spyObs = createSpyObservability();
+    setObservabilityService(spyObs);
+
+    try {
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: false,
+          },
+        },
+      });
+
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      );
+
+      const { result } = renderHook(() => useTasksQuery(), { wrapper });
+
+      await waitFor(() => {
+        expect(result.current.isError).toBe(true);
+      });
+
+      expect(spyObs.defects.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      setObservabilityService(undefined);
+    }
   });
 });
