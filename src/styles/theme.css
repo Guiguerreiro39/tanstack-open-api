@@ -175,7 +175,7 @@
   --secondary-container: oklch(0.9 0.07 160);
   --on-secondary-container: oklch(0.35 0.1 160);
 
-  --tertiary: oklch(0.55 0.12 210);
+  --tertiary: oklch(0.53 0.12 210);
   --tertiary-foreground: oklch(1 0 0);
   --tertiary-container: oklch(0.88 0.06 210);
   --on-tertiary-container: oklch(0.3 0.08 210);
@@ -196,7 +196,7 @@
   --success-container: var(--secondary-container);
   --on-success-container: var(--on-secondary-container);
 
-  --warning: oklch(0.6 0.14 75);
+  --warning: oklch(0.54 0.14 75);
   --warning-foreground: oklch(1 0 0);
   --warning-container: oklch(0.92 0.08 75);
   --on-warning-container: oklch(0.4 0.1 75);
@@ -293,7 +293,7 @@
   --on-secondary-container: oklch(0.15 0 0);
 
   --tertiary: oklch(0.68 0.22 35);
-  --tertiary-foreground: oklch(1 0 0);
+  --tertiary-foreground: oklch(0.12 0 0);
   --tertiary-container: oklch(0.82 0.16 35);
   --on-tertiary-container: oklch(0.15 0 0);
   --tertiary-fixed: oklch(0.88 0.14 35);
@@ -308,7 +308,7 @@
   --destructive-container: oklch(0.88 0.1 27);
   --on-destructive-container: oklch(0.2 0.15 27);
 
-  --success: oklch(0.55 0.18 145);
+  --success: oklch(0.53 0.18 145);
   --success-foreground: oklch(1 0 0);
   --success-container: oklch(0.9 0.1 145);
   --on-success-container: oklch(0.2 0.1 145);
@@ -413,6 +413,16 @@
   --destructive-foreground: oklch(0.18 0.05 22);
   --destructive-container: oklch(0.36 0.13 25);
   --on-destructive-container: oklch(0.906 0.046 24.5);
+
+  --success: var(--secondary);
+  --success-foreground: var(--secondary-foreground);
+  --success-container: var(--secondary-container);
+  --on-success-container: var(--on-secondary-container);
+
+  --warning: var(--tertiary);
+  --warning-foreground: var(--tertiary-foreground);
+  --warning-container: var(--tertiary-container);
+  --on-warning-container: var(--on-tertiary-container);
 
   --outline: oklch(0.62 0.038 35.8);
   --outline-variant: oklch(0.345 0.025 35.8);

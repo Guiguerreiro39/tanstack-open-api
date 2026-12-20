@@ -245,7 +245,7 @@ export function SidebarRail({ className, ...props }: React.ComponentProps<"butto
     <button
       aria-label="Toggle Sidebar"
       className={cn(
-        "absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 sm:flex",
+        "absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-[left,right,width,transform] ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 sm:flex",
         className,
       )}
       data-sidebar="rail"

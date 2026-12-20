@@ -42,7 +42,7 @@ export function InputOTPSlot({
   return (
     <div
       className={cn(
-        "border-input bg-surface-container-lowest text-foreground relative flex size-10 items-center justify-center border-y border-r text-sm font-semibold shadow-(--inset-shadow-input) transition-all first:rounded-l-xl first:border-l last:rounded-r-xl",
+        "border-input bg-surface-container-lowest text-foreground relative flex size-10 items-center justify-center border-y border-r text-sm font-semibold shadow-(--inset-shadow-input) transition-[border-color,box-shadow,color] first:rounded-l-xl first:border-l last:rounded-r-xl",
         isActive && "ring-ring border-ring z-10 ring-2",
         className,
       )}
