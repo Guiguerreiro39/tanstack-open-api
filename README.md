@@ -31,7 +31,7 @@ pnpm build         # Build production client and server bundles
 | `start`         | `node server.mjs`                       | Run Node 24 production server with static serving & reverse proxy      |
 | `serve`         | `vite preview`                          | Preview production build locally via Vite                              |
 | `typecheck`     | `tsc --noEmit`                          | Check TypeScript types without emitting artifacts                      |
-| `lint`          | `biome check .`                         | Verify code style, imports, and accessibility rules                    |
+| `lint`          | `biome check --error-on-warnings .`     | Verify code style, imports, and accessibility rules                    |
 | `lint:fix`      | `biome check --write .`                 | Apply safe auto-fixes for formatting and import sorting                |
 | `test`          | `vitest run --project unit`             | Execute unit, contract, and boundary test suites                       |
 | `test:watch`    | `vitest --project unit`                 | Run Vitest in interactive watch mode                                   |
