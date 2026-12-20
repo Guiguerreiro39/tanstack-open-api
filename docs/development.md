@@ -121,19 +121,28 @@ Restyle the entire application without touching React component markup by modify
 
 ### Playbook 3: OpenAPI Contract Sync
 
-When the backend API changes in `hono-open-api`:
+When the backend API changes in `hono-open-api`, you can sync contracts either port-free via **Contract Dump** or against a running API server:
 
-1. **Ensure Backend is Running**:
-   Confirm `http://localhost:9999/doc` is accessible.
-2. **Run Contract Sync**:
+1. **Port-Free Contract Dump (Recommended in Worktrees & Sandboxes)**:
+   Run `hono-open-api`'s `openapi:dump` script directly without binding a port:
+
+   ```bash
+   # Uses sibling ../hono-open-api by default
+   pnpm sync:api:dump
+
+   # Or point to a custom backend checkout path
+   API_DIR=/path/to/hono-open-api pnpm sync:api:dump
+   ```
+
+   `scripts/sync-api-dump.sh` dumps to a temporary file, verifies non-empty valid JSON before atomically replacing `./openapi.json` (preserving the previous spec if the dump fails), and runs `pnpm generate:api`.
+2. **Live Server Sync (`http://localhost:9999/doc`)**:
+   If `hono-open-api` is already running locally on port `9999`:
 
    ```bash
    pnpm sync:api
    ```
 
-   This command:
-   - Fetches the OpenAPI 3.1 specification from `http://localhost:9999/doc` into `./openapi.json`.
-   - Executes `orval` to regenerate `@orval/effect` schemas and React Query hooks in `src/shared/api/generated/`.
+   This fetches the OpenAPI 3.1 specification from `http://localhost:9999/doc` into `./openapi.json` and executes `orval` to regenerate `@orval/effect` schemas and React Query hooks in `src/shared/api/generated/`.
 3. **Offline Generation (Manual Spec)**:
    If editing `openapi.json` directly or importing a file:
 
@@ -186,7 +195,7 @@ Safely remove the reference feature slices (`tasks`, `files`, and `showcase`) to
 Follow this checklist to build a new feature slice adhering to Feature-Sliced Design:
 
 - [ ] **Step 1: Domain Modeling & Glossary**: Update `GLOSSARY.md` with ubiquitous terms. If introducing major architectural patterns, create an ADR in `docs/adr/`.
-- [ ] **Step 2: Sync OpenAPI Schema**: Run `pnpm sync:api` or `pnpm generate:api` to ensure generated schemas exist in `src/shared/api/generated/`.
+- [ ] **Step 2: Sync OpenAPI Schema**: Run `pnpm sync:api:dump`, `pnpm sync:api`, or `pnpm generate:api` to ensure generated schemas exist in `src/shared/api/generated/`.
 - [ ] **Step 3: Create Feature Structure**:
 
   ```bash
@@ -302,3 +311,33 @@ This provisions `docs/github-ruleset.json` on the repository default branch, req
 ### Dependency Maintenance via Renovate
 
 `renovate.json5` groups dependencies into cohesive pull requests (`tanstack monorepo`, `react ecosystem`, `effect ecosystem`, `radix ui primitives`, `lint and formatting tools`) using `chore(deps): ...` headers to prevent spurious application release triggers, with automatic merging of non-breaking devDependencies.
+
+---
+
+## 7. Coolify Deployment & Full-Stack Compose + Playwright E2E Pattern
+
+### Opt-In Coolify Compose Integration
+
+`.github/workflows/deploy-coolify.yml` provides a reusable Coolify webhook deployment workflow chained automatically after `publish-container` in `.github/workflows/release.yml` whenever Release-Please cuts a release (`release_created == 'true'`). It can also be triggered manually from GitHub Actions (`workflow_dispatch`) with an optional `force` toggle (`force=true`).
+
+1. **Opt-In Secrets**:
+   Configure the following repository or environment secrets in GitHub Settings → Secrets and variables → Actions:
+   - `COOLIFY_WEBHOOK_URL`: Coolify deployment webhook endpoint for the web resource/stack.
+   - `COOLIFY_TOKEN`: Coolify API bearer token sent via `Authorization: Bearer <token>`.
+
+   When either secret is unset (for example on template clones or forks), the deploy job emits a skip notice and exits `0` cleanly without failing the release workflow. When configured, non-2xx HTTP responses fail the job loudly without echoing secret values.
+2. **Coolify Compose Service Configuration**:
+   - Point your Coolify Compose service at the published multi-arch GHCR image (`ghcr.io/<owner>/<repo>:latest` or pinned semver tag `:X.Y.Z`)—or build from `Dockerfile` if passing custom `VITE_*` build arguments.
+   - Set runtime environment variables: `NODE_ENV=production`, `PORT=3000`, `HOST=0.0.0.0`, and `API_INTERNAL_URL=http://<api-service>:9999` on the shared Coolify Docker network so `server.mjs` proxies `/api/*` and `/_storage/*` same-origin (`VITE_API_URL=""`).
+   - Configure the container healthcheck against `GET http://127.0.0.1:3000/health` (matching `docker-compose.yml`).
+
+### Full-Stack Compose + Playwright E2E Pattern
+
+This single-repo frontend template intentionally keeps a standalone Playwright E2E subproject out of scope and validates frontend behavior via Vitest boundary tests and the runtime verification skill. When composing `tanstack-open-api` and `hono-open-api` inside a multi-service full-stack repository, pair them with a shared Docker Compose + Playwright E2E harness:
+
+1. **Unified Full-Stack Compose File (`compose.e2e.yml`)**:
+   - Run the backend services (`postgres`, `redis`, `s3`/MinIO, `migrate`, `api` on `:9999`) alongside `web` (`tanstack-open-api` container on `:3000` with `API_INTERNAL_URL=http://api:9999`).
+   - Gate `web` readiness on `GET http://127.0.0.1:3000/health` and `api` readiness on its health endpoint using `depends_on: { condition: service_healthy }`.
+2. **Sibling `e2e/` Playwright Suite**:
+   - Boot the full Compose stack (`docker compose -f compose.e2e.yml up -d --wait`) in CI or locally before running `pnpm --dir e2e test` with `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3000`.
+   - Exercise real browser SSR hydration, Better Auth cookies, live SSE updates, multipart/presigned uploads, and RBAC flows end-to-end against real storage and database state, collecting Playwright traces on failure and tearing down volumes via `docker compose -f compose.e2e.yml down -v`.

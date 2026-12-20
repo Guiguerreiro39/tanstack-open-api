@@ -67,3 +67,7 @@ _Avoid_: Mock wrapper, shallow renderer, module mock suite
 **Coding Standards**:
 The human-judgement frontend review checklist in `CODING_STANDARDS.md` covering stateful-UI correctness rules (route/search-param identity transitions, `validateSearch` primitive coercion, deferred-mutation undo stores, modal/keyboard stacking, and custom listbox pointer focus) that complement mechanical Biome and hygiene test checks.
 _Avoid_: Style guide, linter rules, formatting spec
+
+**Contract Dump**:
+A port-free OpenAPI specification export executed directly against a local `hono-open-api` checkout (`pnpm sync:api:dump`, defaulting `API_DIR` to `../hono-open-api`) that atomically updates `./openapi.json` and regenerates Orval `Contract`s without starting a live HTTP server.
+_Avoid_: Live curl sync, manual schema copy, static swagger export
