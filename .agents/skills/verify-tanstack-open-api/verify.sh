@@ -202,25 +202,28 @@ is_port_busy() {
 spawn_detached_server() {
   local log_file="$1"
   local server_entry="$2"
-  PORT="${VERIFY_PORT}" \
-  HOST="${VERIFY_HOST}" \
-  API_INTERNAL_URL="${API_INTERNAL_URL}" \
-  NODE_ENV="production" \
-  node -e '
-    const fs = require("node:fs");
-    const { spawn } = require("node:child_process");
-    const logFile = process.argv[1];
-    const serverEntry = process.argv[2];
-    const fd = fs.openSync(logFile, "a");
-    const child = spawn(process.execPath, [serverEntry], {
-      detached: true,
-      stdio: ["ignore", fd, fd],
-      env: process.env,
-    });
-    child.unref();
-    fs.closeSync(fd);
-    process.stdout.write(String(child.pid));
-  ' "$log_file" "$server_entry"
+  (
+    unset VITEST VITEST_WORKER_ID VITEST_POOL_ID
+    PORT="${VERIFY_PORT}" \
+    HOST="${VERIFY_HOST}" \
+    API_INTERNAL_URL="${API_INTERNAL_URL}" \
+    NODE_ENV="production" \
+    node -e '
+      const fs = require("node:fs");
+      const { spawn } = require("node:child_process");
+      const logFile = process.argv[1];
+      const serverEntry = process.argv[2];
+      const fd = fs.openSync(logFile, "a");
+      const child = spawn(process.execPath, [serverEntry], {
+        detached: true,
+        stdio: ["ignore", fd, fd],
+        env: process.env,
+      });
+      child.unref();
+      fs.closeSync(fd);
+      process.stdout.write(String(child.pid));
+    ' "$log_file" "$server_entry"
+  )
 }
 
 terminate_recorded_group() {
@@ -358,9 +361,9 @@ extract_css_asset_path() {
 
 print_log_tail() {
   if [ -f "${LOG_FILE}" ]; then
-    printf '--- Last 50 lines of %s ---\n' "${LOG_FILE}" >&2
+    printf -- '--- Last 50 lines of %s ---\n' "${LOG_FILE}" >&2
     tail -n 50 "${LOG_FILE}" >&2 || true
-    printf '--- End server log ---\n' >&2
+    printf -- '--- End server log ---\n' >&2
   fi
 }
 
@@ -398,7 +401,7 @@ cmd_launch() {
 
   if [ "${force_build}" = "1" ] || [ ! -f "${REPO_ROOT}/dist/server/server.js" ]; then
     log_info "Building production bundle via pnpm build..."
-    (cd "${REPO_ROOT}" && pnpm build)
+    (cd "${REPO_ROOT}" && unset VITEST VITEST_WORKER_ID VITEST_POOL_ID && NODE_ENV=production pnpm build)
   fi
 
   if [ ! -f "${REPO_ROOT}/dist/server/server.js" ]; then
