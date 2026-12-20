@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.1.2](https://github.com/Guiguerreiro39/tanstack-open-api/compare/v0.1.1...v0.1.2) (2026-12-20)
+
+
+### Features
+
+* **ci:** add port-free contract dump sync and opt-in coolify deploy workflow ([b968722](https://github.com/Guiguerreiro39/tanstack-open-api/commit/b9687229dc1c8c0fc4270634f691bb2a736fb8da))
+* **hardening:** port kora ci guardrails, hygiene suites, and verification harness ([692236c](https://github.com/Guiguerreiro39/tanstack-open-api/commit/692236c42b13f30345b03a2642b7d09afb6e9c03))
+* **hygiene:** pin tailwind scan root, split vitest projects, and expand static guardrails ([91683bf](https://github.com/Guiguerreiro39/tanstack-open-api/commit/91683bf97ca6b6dc5047362915ed5c45b42fa4da))
+* **shared:** harden theme persistence and add sse and keyboard utilities ([aeae1c6](https://github.com/Guiguerreiro39/tanstack-open-api/commit/aeae1c6d06882e565227f4a8abf88a290d90d940))
+* **verify:** add executable bash 3.2 runtime verification harness ([f06e255](https://github.com/Guiguerreiro39/tanstack-open-api/commit/f06e255cb9b44692de147641cbed2aeeade7bb29))
+
+
+### Bug Fixes
+
+* **spec-42:** resolve two-axis code review bugs, smells, and hygiene gaps ([9cc0b40](https://github.com/Guiguerreiro39/tanstack-open-api/commit/9cc0b401acbb7594d186ddaa6b2d43b197ed135e))
+* **verify:** isolate production build env and fix printf option parsing ([e5c2466](https://github.com/Guiguerreiro39/tanstack-open-api/commit/e5c2466b7a505ea75efd81cb1ea9e49b6ebfb925))
+
+
+### Documentation
+
+* add frontend coding standards, glossary term, and agent friction notes ([5857b12](https://github.com/Guiguerreiro39/tanstack-open-api/commit/5857b12c6b9df481eb8033bdb49218d2f48e3e1b))
+
+
+### CI/CD & Governance
+
+* **biome:** enforce zero-warning checks, pin node 24, and fix worktree hooks ([4e9515f](https://github.com/Guiguerreiro39/tanstack-open-api/commit/4e9515fe63246010b5dbd0d15e6b60ebce83f676))
+
 ## [0.1.1](https://github.com/Guiguerreiro39/tanstack-open-api/compare/v0.1.0...v0.1.1) (2026-11-16)
 
 
