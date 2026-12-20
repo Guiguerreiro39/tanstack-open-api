@@ -69,6 +69,21 @@ describe("Keyboard & Modal Stacking Utilities (src/shared/lib/keyboard.ts)", () 
       expect(isEditableTarget(child)).toBe(true);
       expect(isEditableTarget(combobox)).toBe(true);
     });
+
+    it("detects ARIA editable controls nested inside a contenteditable='false' container", () => {
+      const wrapper = document.createElement("div");
+      wrapper.setAttribute("contenteditable", "false");
+      const textbox = document.createElement("div");
+      textbox.setAttribute("role", "textbox");
+      const innerSpan = document.createElement("span");
+      textbox.appendChild(innerSpan);
+      wrapper.appendChild(textbox);
+      document.body.appendChild(wrapper);
+
+      expect(isEditableTarget(textbox)).toBe(true);
+      expect(isEditableTarget(innerSpan)).toBe(true);
+      expect(isEditableTarget(wrapper)).toBe(false);
+    });
   });
 
   describe("hasOpenModalDialog & isTopmostModalDialog", () => {
@@ -161,6 +176,19 @@ describe("Keyboard & Modal Stacking Utilities (src/shared/lib/keyboard.ts)", () 
       expect(hasOpenModalDialog(containerB)).toBe(false);
       expect(isTopmostModalDialog(dialogA, containerA)).toBe(true);
       expect(isTopmostModalDialog(dialogA, containerB)).toBe(false);
+    });
+
+    it("ignores modal dialogs inside an aria-hidden='true' ancestor wrapper", () => {
+      const hiddenPortal = document.createElement("div");
+      hiddenPortal.setAttribute("aria-hidden", "true");
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-modal", "true");
+      hiddenPortal.appendChild(dialog);
+      document.body.appendChild(hiddenPortal);
+
+      expect(hasOpenModalDialog()).toBe(false);
+      expect(isTopmostModalDialog(dialog)).toBe(false);
     });
   });
 });

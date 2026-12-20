@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
@@ -186,22 +186,38 @@ describe("Form Integration with TanStack Form + Effect Schema (src/shared/ui/for
   });
 
   it("drops concurrent reentrant form.handleSubmit calls while a submission is in flight", async () => {
+    const user = userEvent.setup();
     let inFlightCount = 0;
     let maxConcurrent = 0;
     let totalSubmits = 0;
+    let resolveSubmit: (() => void) | undefined;
 
     const onSubmitAction = async () => {
       totalSubmits++;
       inFlightCount++;
       maxConcurrent = Math.max(maxConcurrent, inFlightCount);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise<void>((resolve) => {
+        resolveSubmit = resolve;
+      });
       inFlightCount--;
     };
 
     render(<ConcurrentSubmitForm onSubmitAction={onSubmitAction} />);
-    screen.getByRole("button", { name: "Double Submit" }).click();
+    await user.click(screen.getByRole("button", { name: "Double Submit" }));
 
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await waitFor(() => {
+      expect(totalSubmits).toBe(1);
+      expect(inFlightCount).toBe(1);
+    });
+
+    await user.click(screen.getByRole("button", { name: "Double Submit" }));
+    expect(totalSubmits).toBe(1);
+    expect(maxConcurrent).toBe(1);
+
+    resolveSubmit?.();
+    await waitFor(() => {
+      expect(inFlightCount).toBe(0);
+    });
 
     expect(maxConcurrent).toBe(1);
     expect(totalSubmits).toBe(1);

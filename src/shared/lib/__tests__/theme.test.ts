@@ -197,6 +197,38 @@ describe("Theme Controller & Presets (src/shared/lib/theme.ts)", () => {
     }
   });
 
+  it("prefers in-memory session override over stale localStorage values when setItem throws QuotaExceededError", () => {
+    localStorage.setItem("theme-mode", "light");
+    localStorage.setItem("theme-preset", "warm-tactile");
+
+    const { result } = renderHook(() => useTheme());
+    expect(result.current.mode).toBe("light");
+    expect(result.current.preset).toBe("warm-tactile");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("warm-tactile");
+
+    const setItemSpy = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+
+    try {
+      act(() => {
+        setThemeMode("dark");
+        setThemePreset("editorial-slate");
+      });
+
+      expect(getThemeMode()).toBe("dark");
+      expect(getThemePreset()).toBe("editorial-slate");
+      expect(result.current.mode).toBe("dark");
+      expect(result.current.resolvedMode).toBe("dark");
+      expect(result.current.preset).toBe("editorial-slate");
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
+      expect(document.documentElement.getAttribute("data-theme")).toBe("editorial-slate");
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
   it("handles missing or throwing matchMedia without throwing", () => {
     vi.stubGlobal("matchMedia", undefined);
     expect(resolveThemeMode("system")).toBe("light");

@@ -565,6 +565,16 @@ describe("Container Runtime & CI/CD Configurations", () => {
     const scriptPath = resolve(rootDir, "scripts/sync-api-dump.sh");
     const pkgJsonPath = resolve(rootDir, "package.json");
 
+    function runSyncApiDump(cwd: string, apiDir: string) {
+      // biome-ignore lint/style/noProcessEnv: subprocess testing requires env options
+      const baseEnv = process.env;
+      return spawnSync("bash", [scriptPath], {
+        cwd,
+        env: { ...baseEnv, API_DIR: apiDir },
+        encoding: "utf8",
+      });
+    }
+
     it("is wired in package.json#scripts['sync:api:dump'], exists, and is executable", () => {
       const pkgJson = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
       expect(pkgJson.scripts?.["sync:api:dump"]).toBe("bash scripts/sync-api-dump.sh");
@@ -583,13 +593,7 @@ describe("Container Runtime & CI/CD Configurations", () => {
         const originalSpec = '{"openapi":"3.1.0","info":{"title":"preserved"}}\n';
         writeFileSync(join(sandbox, "openapi.json"), originalSpec, "utf8");
 
-        // biome-ignore lint/style/noProcessEnv: subprocess testing requires env options
-        const baseEnv = process.env;
-        const result = spawnSync("bash", [scriptPath], {
-          cwd: sandbox,
-          env: { ...baseEnv, API_DIR: join(sandbox, "does-not-exist") },
-          encoding: "utf8",
-        });
+        const result = runSyncApiDump(sandbox, join(sandbox, "does-not-exist"));
 
         expect(result.status).not.toBe(0);
         expect(result.stderr).toMatch(/API_DIR|not found|does not exist/i);
@@ -653,41 +657,22 @@ describe("Container Runtime & CI/CD Configurations", () => {
           "utf8",
         );
 
-        // biome-ignore lint/style/noProcessEnv: subprocess testing requires env options
-        const baseEnv = process.env;
-
-        const failResult = spawnSync("bash", [scriptPath], {
-          cwd: webDir,
-          env: { ...baseEnv, API_DIR: failingApiDir },
-          encoding: "utf8",
-        });
+        const failResult = runSyncApiDump(webDir, failingApiDir);
         expect(failResult.status).not.toBe(0);
         expect(failResult.stderr).toMatch(/openapi:dump.*failed/i);
         expect(readFileSync(join(webDir, "openapi.json"), "utf8")).toBe(originalSpec);
 
-        const emptyResult = spawnSync("bash", [scriptPath], {
-          cwd: webDir,
-          env: { ...baseEnv, API_DIR: emptyApiDir },
-          encoding: "utf8",
-        });
+        const emptyResult = runSyncApiDump(webDir, emptyApiDir);
         expect(emptyResult.status).not.toBe(0);
         expect(emptyResult.stderr).toMatch(/empty output/i);
         expect(readFileSync(join(webDir, "openapi.json"), "utf8")).toBe(originalSpec);
 
-        const invalidJsonResult = spawnSync("bash", [scriptPath], {
-          cwd: webDir,
-          env: { ...baseEnv, API_DIR: invalidJsonApiDir },
-          encoding: "utf8",
-        });
+        const invalidJsonResult = runSyncApiDump(webDir, invalidJsonApiDir);
         expect(invalidJsonResult.status).not.toBe(0);
         expect(invalidJsonResult.stderr).toMatch(/valid JSON/i);
         expect(readFileSync(join(webDir, "openapi.json"), "utf8")).toBe(originalSpec);
 
-        const missingScriptResult = spawnSync("bash", [scriptPath], {
-          cwd: webDir,
-          env: { ...baseEnv, API_DIR: missingScriptApiDir },
-          encoding: "utf8",
-        });
+        const missingScriptResult = runSyncApiDump(webDir, missingScriptApiDir);
         expect(missingScriptResult.status).not.toBe(0);
         expect(missingScriptResult.stderr).toMatch(/openapi:dump.*not defined/i);
         expect(readFileSync(join(webDir, "openapi.json"), "utf8")).toBe(originalSpec);
@@ -729,13 +714,7 @@ describe("Container Runtime & CI/CD Configurations", () => {
           "utf8",
         );
 
-        // biome-ignore lint/style/noProcessEnv: subprocess testing requires env options
-        const baseEnv = process.env;
-        const result = spawnSync("bash", [scriptPath], {
-          cwd: webDir,
-          env: { ...baseEnv, API_DIR: apiDir },
-          encoding: "utf8",
-        });
+        const result = runSyncApiDump(webDir, apiDir);
 
         expect(result.status, `stderr: ${result.stderr}\nstdout: ${result.stdout}`).toBe(0);
         const updatedSpec = JSON.parse(readFileSync(join(webDir, "openapi.json"), "utf8"));

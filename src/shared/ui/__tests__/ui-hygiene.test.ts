@@ -2,7 +2,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-function getTsxSourceFiles(dir: string): string[] {
+const TEST_FILE_REGEX = /\.(?:test|spec)\.[cm]?tsx?$/;
+
+function getNonTestSourceFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const fullPath = join(dir, entry.name);
@@ -11,13 +13,18 @@ function getTsxSourceFiles(dir: string): string[] {
         entry.name === "node_modules" ||
         entry.name === "dist" ||
         entry.name === ".git" ||
-        entry.name === "generated"
+        entry.name === "generated" ||
+        entry.name === "__tests__"
       ) {
         return [];
       }
-      return getTsxSourceFiles(fullPath);
+      return getNonTestSourceFiles(fullPath);
     }
-    if (entry.isFile() && fullPath.endsWith(".tsx")) {
+    if (
+      entry.isFile() &&
+      (fullPath.endsWith(".ts") || fullPath.endsWith(".tsx")) &&
+      !TEST_FILE_REGEX.test(entry.name)
+    ) {
       return [fullPath];
     }
     return [];
@@ -110,10 +117,15 @@ describe("UI Hygiene Guardrails", () => {
       expect(findExactActiveOptionsWithoutIncludeSearch(nonExact)).toEqual([]);
     });
 
-    it("enforces zero activeOptions exact: true violations across src/**/*.tsx", () => {
+    it("enforces zero activeOptions exact: true violations across non-test src/**/*.{ts,tsx}", () => {
       const srcDir = join(process.cwd(), "src");
-      const files = getTsxSourceFiles(srcDir);
+      const files = getNonTestSourceFiles(srcDir);
       expect(files.length).toBeGreaterThan(0);
+      expect(files.some((file) => file.endsWith(".ts"))).toBe(true);
+      expect(files.some((file) => file.endsWith(".tsx"))).toBe(true);
+      expect(files.some((file) => file.includes("__tests__") || TEST_FILE_REGEX.test(file))).toBe(
+        false,
+      );
 
       const violations: string[] = [];
       for (const file of files) {

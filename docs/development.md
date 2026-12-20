@@ -229,8 +229,8 @@ Instead, the test harness mounts the real application `Composition Root` (`rende
 
 Vitest is split into two projects (`vitest.config.ts`):
 
-- **`unit`**: Socket-free `happy-dom` unit, component, contract, and static hygiene suites (excludes `src/test/server.test.ts` so it runs cleanly inside network-restricted sandboxes).
-- **`server`**: Node production server (`server.mjs`) loopback HTTP, reverse-proxy, and SSR tests (`src/test/server.test.ts`).
+- **`unit`**: Socket-free `happy-dom` unit, component, contract, and static hygiene suites (excludes `src/test/server.test.ts` and `src/test/verify-harness.test.ts` so it runs cleanly inside network-restricted sandboxes).
+- **`server`**: Node production server (`server.mjs`) loopback HTTP, reverse-proxy, SSR, and executable `verify.sh` harness tests (`src/test/server.test.ts` and `src/test/verify-harness.test.ts`).
 
 ```bash
 pnpm test                  # Run all Vitest projects (unit + server)
