@@ -8,6 +8,63 @@ export const THEME_PRESET_KEY = "theme-preset";
 export const DEFAULT_THEME_MODE: ThemeMode = "system";
 export const DEFAULT_THEME_PRESET: ThemePreset = "warm-tactile";
 
+export const THEME_COLORS: Readonly<{
+  readonly dark: string;
+  readonly light: Readonly<Record<ThemePreset, string>>;
+}> = {
+  dark: "#140f0d",
+  light: {
+    "warm-tactile": "#fff8f3",
+    "editorial-slate": "#f4f7fa",
+    "neo-brutalist": "#fdfdfd",
+  },
+};
+
+export function getThemeColor(
+  resolvedMode: "light" | "dark",
+  preset: ThemePreset = DEFAULT_THEME_PRESET,
+): string {
+  return resolvedMode === "dark" ? THEME_COLORS.dark : THEME_COLORS.light[preset];
+}
+
+export const THEME_INIT_SCRIPT = `
+(function() {
+  try {
+    var storedMode = null;
+    var storedPreset = null;
+    try {
+      storedMode = window.localStorage.getItem("${THEME_MODE_KEY}");
+      storedPreset = window.localStorage.getItem("${THEME_PRESET_KEY}");
+    } catch (e) {}
+    var mode = storedMode === "light" || storedMode === "dark" || storedMode === "system" ? storedMode : "${DEFAULT_THEME_MODE}";
+    var preset = storedPreset === "warm-tactile" || storedPreset === "editorial-slate" || storedPreset === "neo-brutalist" ? storedPreset : "${DEFAULT_THEME_PRESET}";
+    var prefersDark = false;
+    try {
+      prefersDark = typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    } catch (e) {}
+    var resolved = mode === "dark" || (mode === "system" && prefersDark) ? "dark" : "light";
+    var root = document.documentElement;
+    root.setAttribute("data-theme", preset);
+    if (resolved === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+    root.style.colorScheme = resolved;
+    var lightColors = ${JSON.stringify(THEME_COLORS.light)};
+    var themeColor = resolved === "dark" ? "${THEME_COLORS.dark}" : (lightColors[preset] || "${THEME_COLORS.light[DEFAULT_THEME_PRESET]}");
+    var themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute("content", themeColor);
+    }
+    var colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (colorSchemeMeta) {
+      colorSchemeMeta.setAttribute("content", resolved);
+    }
+  } catch (e) {}
+})();
+`;
+
 export const THEME_PRESETS: ReadonlyArray<{
   readonly id: ThemePreset;
   readonly label: string;
@@ -33,6 +90,9 @@ export const THEME_PRESETS: ReadonlyArray<{
 type ThemeListener = () => void;
 const listeners = new Set<ThemeListener>();
 
+let memoryMode: ThemeMode | null = null;
+let memoryPreset: ThemePreset | null = null;
+
 function notify() {
   for (const listener of listeners) {
     listener();
@@ -43,29 +103,75 @@ function isBrowser(): boolean {
   return typeof window !== "undefined" && typeof document !== "undefined";
 }
 
+function isThemeMode(value: string | null): value is ThemeMode {
+  return value === "light" || value === "dark" || value === "system";
+}
+
+function isThemePreset(value: string | null): value is ThemePreset {
+  return value === "warm-tactile" || value === "editorial-slate" || value === "neo-brutalist";
+}
+
+function readStorageItem(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorageItem(key: string, value: string): boolean {
+  try {
+    window.localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function syncMetaTag(name: string, content: string): void {
+  const existing = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+  if (existing) {
+    existing.setAttribute("content", content);
+    return;
+  }
+  if (document.head) {
+    const meta = document.createElement("meta");
+    meta.setAttribute("name", name);
+    meta.setAttribute("content", content);
+    document.head.appendChild(meta);
+  }
+}
+
 export function getThemeMode(): ThemeMode {
   if (!isBrowser()) return DEFAULT_THEME_MODE;
-  const stored = localStorage.getItem(THEME_MODE_KEY);
-  if (stored === "light" || stored === "dark" || stored === "system") {
+  const stored = readStorageItem(THEME_MODE_KEY);
+  if (isThemeMode(stored)) {
     return stored;
   }
-  return DEFAULT_THEME_MODE;
+  return memoryMode ?? DEFAULT_THEME_MODE;
 }
 
 export function getThemePreset(): ThemePreset {
   if (!isBrowser()) return DEFAULT_THEME_PRESET;
-  const stored = localStorage.getItem(THEME_PRESET_KEY);
-  if (stored === "warm-tactile" || stored === "editorial-slate" || stored === "neo-brutalist") {
+  const stored = readStorageItem(THEME_PRESET_KEY);
+  if (isThemePreset(stored)) {
     return stored;
   }
-  return DEFAULT_THEME_PRESET;
+  return memoryPreset ?? DEFAULT_THEME_PRESET;
 }
 
 export function resolveThemeMode(mode: ThemeMode = getThemeMode()): "light" | "dark" {
   if (!isBrowser()) return "light";
   if (mode === "dark") return "dark";
   if (mode === "light") return "light";
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  try {
+    if (typeof window.matchMedia === "function") {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+  } catch {
+    // Fall back to light mode when matchMedia is unavailable or throws.
+  }
+  return "light";
 }
 
 export function applyTheme(
@@ -85,18 +191,22 @@ export function applyTheme(
 
   root.setAttribute("data-theme", preset);
   root.style.colorScheme = resolved;
+  syncMetaTag("theme-color", getThemeColor(resolved, preset));
+  syncMetaTag("color-scheme", resolved);
 }
 
 export function setThemeMode(mode: ThemeMode): void {
   if (!isBrowser()) return;
-  localStorage.setItem(THEME_MODE_KEY, mode);
+  const persisted = writeStorageItem(THEME_MODE_KEY, mode);
+  memoryMode = persisted ? null : mode;
   applyTheme(mode, getThemePreset());
   notify();
 }
 
 export function setThemePreset(preset: ThemePreset): void {
   if (!isBrowser()) return;
-  localStorage.setItem(THEME_PRESET_KEY, preset);
+  const persisted = writeStorageItem(THEME_PRESET_KEY, preset);
+  memoryPreset = persisted ? null : preset;
   applyTheme(getThemeMode(), preset);
   notify();
 }
@@ -106,13 +216,36 @@ function subscribe(callback: ThemeListener): () => void {
 
   if (isBrowser()) {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === THEME_MODE_KEY || event.key === THEME_PRESET_KEY) {
+      let local: Storage | null = null;
+      try {
+        local = window.localStorage;
+      } catch {
+        return;
+      }
+      if (event.storageArea !== local) {
+        return;
+      }
+      if (event.key === null || event.key === THEME_MODE_KEY || event.key === THEME_PRESET_KEY) {
+        if (event.key === null || event.key === THEME_MODE_KEY) {
+          memoryMode = null;
+        }
+        if (event.key === null || event.key === THEME_PRESET_KEY) {
+          memoryPreset = null;
+        }
         applyTheme();
         callback();
       }
     };
 
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    let mediaQuery: MediaQueryList | null = null;
+    try {
+      if (typeof window.matchMedia === "function") {
+        mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+      }
+    } catch {
+      mediaQuery = null;
+    }
+
     const handleMedia = () => {
       if (getThemeMode() === "system") {
         applyTheme();
@@ -121,12 +254,20 @@ function subscribe(callback: ThemeListener): () => void {
     };
 
     window.addEventListener("storage", handleStorage);
-    mediaQuery.addEventListener("change", handleMedia);
+    try {
+      mediaQuery?.addEventListener?.("change", handleMedia);
+    } catch {
+      // Ignore environments where MediaQueryList.addEventListener throws.
+    }
 
     return () => {
       listeners.delete(callback);
       window.removeEventListener("storage", handleStorage);
-      mediaQuery.removeEventListener("change", handleMedia);
+      try {
+        mediaQuery?.removeEventListener?.("change", handleMedia);
+      } catch {
+        // Ignore cleanup failures in restricted environments.
+      }
     };
   }
 
