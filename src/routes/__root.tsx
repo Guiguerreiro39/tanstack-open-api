@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import type { AppRuntime } from "@/app/runtime";
+import { DEFAULT_THEME_PRESET, THEME_COLORS, THEME_INIT_SCRIPT } from "@/shared/lib/theme";
 import appCss from "@/styles/index.css?url";
 
 export interface RouterAppContext {
@@ -8,22 +9,7 @@ export interface RouterAppContext {
   runtime: AppRuntime;
 }
 
-const THEME_SCRIPT = `
-(function() {
-  try {
-    var mode = localStorage.getItem("theme-mode") || "system";
-    var preset = localStorage.getItem("theme-preset") || "warm-tactile";
-    var isDark = mode === "dark" || (mode === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    var root = document.documentElement;
-    root.setAttribute("data-theme", preset);
-    if (isDark) {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
-  } catch (e) {}
-})();
-`;
+export const THEME_SCRIPT = THEME_INIT_SCRIPT;
 
 export const Route = createRootRouteWithContext<RouterAppContext>()({
   head: () => ({
@@ -38,6 +24,10 @@ export const Route = createRootRouteWithContext<RouterAppContext>()({
       {
         name: "color-scheme",
         content: "light dark",
+      },
+      {
+        name: "theme-color",
+        content: THEME_COLORS.light[DEFAULT_THEME_PRESET],
       },
       {
         title: "tanstack-open-api",
