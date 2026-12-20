@@ -182,6 +182,57 @@ describe("Documentation Suite & Verification Skill Hygiene", () => {
     });
   });
 
+  describe("Coding Standards & Agent Instructions", () => {
+    const standardsPath = resolve(rootDir, "CODING_STANDARDS.md");
+    const agentsPath = resolve(rootDir, "AGENTS.md");
+
+    it("CODING_STANDARDS.md exists and covers all 5 stateful-UI judgement rules", () => {
+      expect(existsSync(standardsPath)).toBe(true);
+      const content = readFileSync(standardsPath, "utf8");
+      expect(content).toMatch(/route.*search-param|identity transition/i);
+      expect(content).toContain("validateSearch");
+      expect(content).toMatch(/coerc/i);
+      expect(content).toMatch(/deferred-mutation.*undo|undo store/i);
+      expect(content).toMatch(/modal.*keyboard|keyboard.*stacking/i);
+      expect(content).toMatch(/listbox.*pointer.*focus|pointer focus/i);
+    });
+
+    it("AGENTS.md links CODING_STANDARDS.md and aligns with Biome strict linting", () => {
+      expect(existsSync(agentsPath)).toBe(true);
+      const content = readFileSync(agentsPath, "utf8");
+      expect(content).toContain("CODING_STANDARDS.md");
+      expect(content).not.toContain("sort imports and Tailwind classes with Biome");
+    });
+
+    it("docs/agents/issue-tracker.md documents REST PR patching and clean Markdown spec export", () => {
+      const trackerPath = resolve(rootDir, "docs/agents/issue-tracker.md");
+      expect(existsSync(trackerPath)).toBe(true);
+      const content = readFileSync(trackerPath, "utf8");
+      expect(content).toContain("gh api -X PATCH");
+      expect(content).toContain("--jq .body");
+    });
+
+    it("GEMINI.md documents worktree hooks, CHANGELOG vs Biome, pnpm build vs tsr generate, and offline Corepack", () => {
+      const geminiPath = resolve(rootDir, "GEMINI.md");
+      expect(existsSync(geminiPath)).toBe(true);
+      const content = readFileSync(geminiPath, "utf8");
+      expect(content).toContain("test -e .git");
+      expect(content).not.toContain("test -d .git");
+      expect(content).toContain("CHANGELOG.md");
+      expect(content).toContain("!!CHANGELOG.md");
+      expect(content).toContain("pnpm build");
+      expect(content).toContain("tsr generate");
+      expect(content).toMatch(/Corepack/i);
+    });
+
+    it("GLOSSARY.md defines Coding Standards", () => {
+      const glossaryPath = resolve(rootDir, "GLOSSARY.md");
+      expect(existsSync(glossaryPath)).toBe(true);
+      const content = readFileSync(glossaryPath, "utf8");
+      expect(content).toContain("**Coding Standards**:");
+    });
+  });
+
   describe("Runtime Verification Skill (.agents/skills/verify-tanstack-open-api/)", () => {
     const skillPath = resolve(rootDir, ".agents/skills/verify-tanstack-open-api/SKILL.md");
     const featuresDir = resolve(rootDir, ".agents/skills/verify-tanstack-open-api/features");
