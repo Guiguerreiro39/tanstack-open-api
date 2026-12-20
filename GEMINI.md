@@ -34,7 +34,7 @@
 
 ### 7. Release-Please `CHANGELOG.md` vs Biome CI
 
-- **Issue**: Release-Please generates `CHANGELOG.md` with Markdown conventions that Biome flags as formatting/lint errors, breaking automated Release PR checks when CI runs `pnpm biome ci --error-on-warnings .`.
+- **Issue**: Google Release-Please generates and updates `CHANGELOG.md` with Markdown list syntax (`* **scope:**`) that Biome's formatter flags as formatting/lint errors, breaking automated Release PR checks when CI runs `pnpm biome ci --error-on-warnings .`.
 - **Remedy**: Keep `"!!CHANGELOG.md"` in `biome.json#files.includes` so Biome ignores the generated changelog while continuing to enforce `--error-on-warnings` across all source and config files.
 
 ### 8. Regenerating TanStack Router `src/routeTree.gen.ts`
