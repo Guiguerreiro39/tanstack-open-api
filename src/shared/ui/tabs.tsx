@@ -32,7 +32,7 @@ export function TabsTrigger({
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        "focus-visible:ring-ring data-[state=active]:bg-surface-container-lowest data-[state=active]:text-foreground data-[state=active]:shadow-tactile inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-sm font-semibold whitespace-nowrap transition-all focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
+        "focus-visible:ring-ring data-[state=active]:bg-surface-container-lowest data-[state=active]:text-foreground data-[state=active]:shadow-tactile inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-sm font-semibold whitespace-nowrap transition-[color,background-color,box-shadow] focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
         className,
       )}
       data-slot="tabs-trigger"

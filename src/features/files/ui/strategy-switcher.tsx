@@ -55,7 +55,7 @@ export function StrategySwitcher({
             disabled={disabled}
             onClick={() => onChange(item.id)}
             className={cn(
-              "flex flex-col items-start justify-center rounded-xl border p-3 text-left transition-all",
+              "flex flex-col items-start justify-center rounded-xl border p-3 text-left transition-[background-color,border-color,box-shadow,color]",
               "border-outline-variant/50 bg-surface-container-low hover:border-primary/50",
               isSelected && "border-primary bg-primary/10 ring-primary/30 shadow-sm ring-1",
               disabled && "cursor-not-allowed opacity-50",

@@ -1,6 +1,42 @@
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+
+function collectMarkdownFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const fullPath = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return collectMarkdownFiles(fullPath);
+    }
+    if (entry.isFile() && entry.name.endsWith(".md")) {
+      return [fullPath];
+    }
+    return [];
+  });
+}
+
+function extractBacktickedRoutePaths(markdown: string): string[] {
+  const withoutFencedBlocks = markdown.replace(/```[\s\S]*?```/g, "");
+  const matches: string[] = [];
+  const inlineRouteRegex = /`(src\/routes\/[^`\s]+)`/g;
+
+  for (const match of withoutFencedBlocks.matchAll(inlineRouteRegex)) {
+    const candidate = match[1];
+    if (
+      candidate.endsWith("/") ||
+      candidate.includes("*") ||
+      candidate.includes("<") ||
+      candidate.includes(">") ||
+      candidate.includes("...")
+    ) {
+      continue;
+    }
+    matches.push(candidate);
+  }
+
+  return matches;
+}
 
 describe("Documentation Suite & Verification Skill Hygiene", () => {
   const rootDir = process.cwd();
@@ -54,6 +90,8 @@ describe("Documentation Suite & Verification Skill Hygiene", () => {
         "lint",
         "lint:fix",
         "test",
+        "test:unit",
+        "test:server",
         "test:watch",
         "test:coverage",
         "generate:api",
@@ -168,6 +206,8 @@ describe("Documentation Suite & Verification Skill Hygiene", () => {
     it("contains testing guide covering boundaries and test harness", () => {
       const content = readFileSync(devPath, "utf8");
       expect(content).toContain("Vitest");
+      expect(content).toContain("test:unit");
+      expect(content).toContain("test:server");
       expect(content).toContain("MSW");
       expect(content).toContain("MockEventSource");
       expect(content).toContain("MockXMLHttpRequest");
@@ -272,6 +312,60 @@ describe("Documentation Suite & Verification Skill Hygiene", () => {
         const filePath = resolve(featuresDir, file);
         expect(existsSync(filePath), `Expected ${file} to exist in features/`).toBe(true);
       }
+    });
+  });
+
+  describe("Live Docs Route Path Integrity", () => {
+    it("extracts concrete backticked src/routes/... paths while skipping globs, placeholders, and directories", () => {
+      const sample = [
+        "Guard routes in `src/routes/_app.tsx` and root `src/routes/__root.tsx`.",
+        "Ignore globs `src/routes/**`, placeholders `src/routes/_app/<slice-name>.tsx`, ellipses `src/routes/...`, and dirs `src/routes/`.",
+        "```ts",
+        "// Fenced example: `src/routes/non-existent-fenced.tsx`",
+        "```",
+      ].join("\n");
+
+      expect(extractBacktickedRoutePaths(sample)).toEqual([
+        "src/routes/_app.tsx",
+        "src/routes/__root.tsx",
+      ]);
+    });
+
+    it("verifies every backticked src/routes/... file referenced in live docs exists on disk", () => {
+      const liveDocs = [
+        "README.md",
+        "AGENTS.md",
+        "GEMINI.md",
+        "GLOSSARY.md",
+        "DESIGN.md",
+        "CODING_STANDARDS.md",
+        "docs/architecture.md",
+        "docs/development.md",
+      ].map((relPath) => resolve(rootDir, relPath));
+
+      const verifySkillDocs = collectMarkdownFiles(
+        resolve(rootDir, ".agents/skills/verify-tanstack-open-api"),
+      );
+      const allDocs = [...liveDocs, ...verifySkillDocs];
+
+      let checkedCount = 0;
+      const brokenRefs: string[] = [];
+
+      for (const docPath of allDocs) {
+        expect(existsSync(docPath), `Expected live doc ${docPath} to exist`).toBe(true);
+        const content = readFileSync(docPath, "utf8");
+        const routePaths = extractBacktickedRoutePaths(content);
+        for (const routePath of routePaths) {
+          checkedCount++;
+          const absRoutePath = resolve(rootDir, routePath);
+          if (!existsSync(absRoutePath)) {
+            brokenRefs.push(`${docPath} -> ${routePath}`);
+          }
+        }
+      }
+
+      expect(checkedCount).toBeGreaterThan(0);
+      expect(brokenRefs).toEqual([]);
     });
   });
 });

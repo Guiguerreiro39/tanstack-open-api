@@ -1,5 +1,5 @@
 /* src/styles/index.css */
-@import "tailwindcss";
+@import "tailwindcss" source("../");
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./theme.css";

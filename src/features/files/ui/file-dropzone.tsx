@@ -83,7 +83,7 @@ export function FileDropzone({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={cn(
-        "relative flex cursor-pointer flex-col items-center justify-center p-8 text-center transition-all duration-200",
+        "relative flex cursor-pointer flex-col items-center justify-center p-8 text-center transition-colors duration-200",
         "border-outline-variant/60 bg-surface-container-low hover:border-primary rounded-2xl border-2 border-dashed",
         isDragging && "border-primary bg-primary/5 ring-primary/10 ring-4",
         disabled && "hover:border-outline-variant/60 cursor-not-allowed opacity-50",

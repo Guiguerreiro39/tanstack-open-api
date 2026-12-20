@@ -71,7 +71,7 @@ export function UserMenu({ user }: UserMenuProps) {
       <DropdownMenuTrigger asChild>
         <button
           aria-label="User account menu"
-          className="border-outline-variant/60 bg-surface-container-lowest hover:bg-surface-container text-foreground shadow-tactile flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-2.5 text-xs font-semibold transition-all select-none focus:outline-none"
+          className="border-outline-variant/60 bg-surface-container-lowest hover:bg-surface-container text-foreground shadow-tactile flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-2.5 text-xs font-semibold transition-colors select-none focus:outline-none"
           type="button"
         >
           <Avatar className="size-6 border-0">

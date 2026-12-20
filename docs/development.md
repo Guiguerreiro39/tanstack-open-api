@@ -218,9 +218,16 @@ Instead, the test harness mounts the real application `Composition Root` (`rende
 
 ### Running Tests
 
+Vitest is split into two projects (`vitest.config.ts`):
+
+- **`unit`**: Socket-free `happy-dom` unit, component, contract, and static hygiene suites (excludes `src/test/server.test.ts` so it runs cleanly inside network-restricted sandboxes).
+- **`server`**: Node production server (`server.mjs`) loopback HTTP, reverse-proxy, and SSR tests (`src/test/server.test.ts`).
+
 ```bash
-pnpm test                  # Run full unit & boundary suite
-pnpm test:watch            # Interactive TDD watch mode
+pnpm test                  # Run all Vitest projects (unit + server)
+pnpm test:unit             # Run socket-free unit & boundary suites (sandbox-safe)
+pnpm test:server           # Run loopback production server suite
+pnpm test:watch            # Interactive TDD watch mode (unit project)
 pnpm test:coverage         # Full coverage report via @vitest/coverage-v8
 ```
 
