@@ -6,7 +6,7 @@ description: Automated runtime verification skill for tanstack-open-api across a
 
 # Runtime Verification: `tanstack-open-api`
 
-This skill defines the canonical 5-phase runtime verification loop (`Launch`, `Doctor`, `Drive`, `Evidence`, `Cleanup`) to validate `tanstack-open-api` against a running application instance. It must be executed before opening a PR or claiming a feature is complete.
+This skill defines the canonical 5-phase runtime verification loop (`Launch`, `Doctor`, `Drive`, `Evidence`, `Cleanup`) powered by the Bash 3.2-compatible **Verification Harness** at `.agents/skills/verify-tanstack-open-api/verify.sh`. Execute it against a running `node server.mjs` instance paired with `hono-open-api` before opening a PR or claiming a user-facing feature is complete.
 
 ---
 
@@ -20,95 +20,76 @@ flowchart LR
     E --> C[5. Cleanup]
 ```
 
+### Configuration (Optional Environment Overrides)
+
+| Variable               | Default                 | Purpose                                                   |
+| :--------------------- | :---------------------- | :-------------------------------------------------------- |
+| `VERIFY_PORT` / `PORT` | `3000`                  | Loopback port bound by `node server.mjs`                  |
+| `VERIFY_HOST`          | `127.0.0.1`             | Loopback bind host                                        |
+| `API_INTERNAL_URL`     | `http://127.0.0.1:9999` | Upstream `hono-open-api` base URL for SSR + reverse proxy |
+| `VERIFY_EMAIL`         | `member@example.com`    | Test account email for authenticated feature flows        |
+| `VERIFY_PASSWORD`      | `password123`           | Test account password for authenticated feature flows     |
+| `VERIFY_READY_TIMEOUT` | `30`                    | Startup readiness wait timeout in seconds                 |
+
+---
+
 ### Phase 1: Launch
 
-1. **Verify or Start Upstream Backend (`hono-open-api`)**:
-   Ensure the backend is running on `http://localhost:9999` (or start via Docker Compose / `pnpm dev` in the backend workspace):
+Refuses double-driving if a recorded verification PID is already alive or the target port is occupied, builds `dist/server/server.js` via `pnpm build` when missing (or when `--build` is passed), launches `node server.mjs` in an isolated detached process group, records PID/PGID inside private state storage (`chmod 700`), and waits for `/health` and SSR HTML readiness (printing log tails on startup failure or timeout):
 
-   ```bash
-   curl -fsS http://localhost:9999/health || echo "Backend offline"
-   ```
-2. **Start Frontend Dev Server**:
-
-   ```bash
-   pnpm dev --port 3000 &
-   FRONTEND_PID=$!
-   ```
-3. **Wait for Port 3000**:
-
-   ```bash
-   npx wait-on http://127.0.0.1:3000/health || sleep 2
-   ```
+```bash
+./.agents/skills/verify-tanstack-open-api/verify.sh launch
+# Pass --build to force a fresh production build before starting:
+./.agents/skills/verify-tanstack-open-api/verify.sh launch --build
+```
 
 ### Phase 2: Doctor
 
-Run read-only pre-flight sanity checks:
+Runs strictly read-only pre-flight checks (recorded PID liveness, `GET /health`, SSR HTML smoke check on `/showcase`, and read-only reverse-proxy connectivity to `GET /api/auth/get-session`) with zero mutating requests or application state writes:
 
-1. **Health Check**:
-
-   ```bash
-   curl -i http://localhost:3000/health
-   # Assert HTTP 200 OK and {"status":"ok"}
-   ```
-2. **SSR Smoke Check**:
-
-   ```bash
-   curl -s http://localhost:3000/showcase | grep -i "<!DOCTYPE html>"
-   # Assert valid SSR HTML document with pre-rendered markup
-   ```
-3. **API Proxy Connectivity**:
-
-   ```bash
-   curl -i http://localhost:3000/api/health || true
-   # Assert reverse proxy routes correctly to upstream backend
-   ```
+```bash
+./.agents/skills/verify-tanstack-open-api/verify.sh doctor
+```
 
 ### Phase 3: Drive (5 Core Feature Flows)
 
-Execute verification procedures across the 5 core feature flows documented in `features/`:
+Drives any single feature flow or `all` 5 flows documented under `features/`, storing session cookies strictly inside the private state directory (`chmod 600`, never copied into evidence bundles) and redacting sensitive headers/tokens from all logs:
+
+```bash
+./.agents/skills/verify-tanstack-open-api/verify.sh drive all
+# Or drive a single feature flow:
+./.agents/skills/verify-tanstack-open-api/verify.sh drive showcase-and-theming
+```
 
 1. **`showcase-and-theming`** (`features/showcase-and-theming.md`):
-   - Navigate to `/showcase`.
-   - Test theme switcher cycling (`warm-tactile`, `editorial-slate`, `neo-brutalist`).
-   - Verify OKLCH color rendering, `shadow-tactile` and `interactive-tactile` elevation physics.
-   - Verify input fields, buttons, badges, tables, and dialog primitives.
+   - Verifies SSR render on `/showcase` (`<!DOCTYPE html>`, `Design System Showcase`, `theme-color` & `color-scheme` meta tags, synchronous anti-FOUC theme script).
+   - Fetches the hashed `/assets/*.css` bundle and verifies `Cache-Control: ... immutable` plus theme preset and tactile tokens (`editorial-slate`, `neo-brutalist`, `shadow-tactile`).
 2. **`auth-and-rbac`** (`features/auth-and-rbac.md`):
-   - Navigate to `/login`.
-   - Test authentication with test credentials.
-   - Verify SSR header forwarding (`cookie` and `authorization`).
-   - Verify session caching via `authSessionQueryOptions`.
-   - Verify pathless `_app.tsx` guard redirection and `<Can />` RBAC element rendering.
+   - Verifies unauthenticated `GET /tasks` is intercepted by `src/routes/_app.tsx` and redirects to `/login?redirect=...`.
+   - Verifies unauthenticated `GET /api/v1/me` returns `401`.
+   - Authenticates via `/api/auth/sign-in/email` (with `/api/auth/sign-up/email` fallback), verifies `/api/auth/get-session` and `/api/v1/me`, and confirms authenticated SSR `GET /tasks` forwards the `cookie` header and renders HTTP 200 without redirect.
 3. **`live-tasks`** (`features/live-tasks.md`):
-   - Navigate to `/tasks`.
-   - Create a task and toggle completion with optimistic UI update.
-   - Verify SSE connection to `/api/v1/tasks/live`.
-   - Verify mutation buffering while `["tasks", "mutation"]` is in-flight.
-   - Delete task and confirm optimistic removal and SSE delta sync.
+   - Creates a task (`POST /api/v1/tasks`), lists tasks (`GET /api/v1/tasks`), probes `/api/v1/tasks/live` confirming `text/event-stream`, `X-Accel-Buffering: no`, and `init`/data frames, toggles completion (`PATCH /api/v1/tasks/{id}`), and deletes the test task (`DELETE /api/v1/tasks/{id}`).
 4. **`files-upload-and-download`** (`features/files-upload-and-download.md`):
-   - Navigate to `/files`.
-   - Test direct multipart file upload to `/api/v1/files/upload`.
-   - Test 3-step presigned upload (`POST /presign` $\to$ `PUT` storage with progress bar $\to$ `POST /complete`).
-   - Trigger authenticated file download and verify binary stream integrity.
+   - Exercises direct multipart upload (`POST /api/v1/files`), listing (`GET /api/v1/files`), byte-exact authenticated download (`GET /api/v1/files/{id}/download`), and cleanup (`DELETE /api/v1/files/{id}`).
+   - Exercises 3-step presigned upload (`POST /api/v1/files/presign` -> direct cookie-free `PUT` to signed storage URL -> `POST /api/v1/files/{id}/complete`), byte-exact authenticated download, and cleanup.
 5. **`observability-and-headers`** (`features/observability-and-headers.md`):
-   - Inspect outbound network calls via DevTools / proxy logs.
-   - Assert presence of W3C `traceparent` and `X-Request-Id` headers on all `/api/*` calls.
-   - Verify defect reporting (`captureDefect`, `captureReactError`) on 5xx errors.
-   - Verify expected 4xx domain errors are recorded as breadcrumbs only.
+   - Verifies `/health` liveness and sends fresh `X-Request-Id` + W3C `traceparent` headers through the `/api/*` proxy, confirming structured `4xx` error envelopes and correlation ID propagation.
 
 ### Phase 4: Evidence
 
-Collect structured proof of runtime verification:
+Each `drive` run writes a timestamped, gitignored evidence bundle under `.verification/<timestamp>/`:
 
-1. Save HTTP responses and terminal command outputs to `.verification/` or test logs.
-2. Record browser DOM state or screenshots confirming UI states and theme shifts.
-3. Verify test logs show zero uncaught console errors or hydration mismatches.
+- `.verification/<timestamp>/summary.md`: human-readable Markdown summary table across executed features.
+- `.verification/<timestamp>/summary.tsv`: machine-parseable tab-separated status, duration, and notes rows.
+- `.verification/<timestamp>/<feature>.log`: per-feature sanitized request/response trace (with `Set-Cookie`, `Cookie`, `Authorization`, and session tokens redacted).
+
+Cookie jars remain isolated in `.verification/.state/cookies.jar` (`chmod 600`) and are never copied into evidence directories.
 
 ### Phase 5: Cleanup
 
-Gracefully terminate background processes and free resources:
+Terminates **only** the recorded server process group (`SIGTERM` with graceful drain followed by `SIGKILL` fallback — never `pkill` or `killall` by process name), deletes private state and cookie jars, and preserves `.verification/<timestamp>/` evidence bundles:
 
 ```bash
-if [ -n "$FRONTEND_PID" ]; then
-  kill "$FRONTEND_PID" 2>/dev/null || true
-fi
+./.agents/skills/verify-tanstack-open-api/verify.sh cleanup
 ```

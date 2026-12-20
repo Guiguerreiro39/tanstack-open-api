@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -277,12 +278,30 @@ describe("Documentation Suite & Verification Skill Hygiene", () => {
       expect(content).toMatch(/Corepack/i);
     });
 
-    it("GLOSSARY.md defines Coding Standards and Contract Dump", () => {
+    it("GLOSSARY.md defines Coding Standards, Contract Dump, and Verification Harness", () => {
       const glossaryPath = resolve(rootDir, "GLOSSARY.md");
       expect(existsSync(glossaryPath)).toBe(true);
       const content = readFileSync(glossaryPath, "utf8");
       expect(content).toContain("**Coding Standards**:");
       expect(content).toContain("**Contract Dump**:");
+      expect(content).toContain("**Verification Harness**:");
+    });
+
+    it("ADR-0008 documents split Vitest unit/server projects and executable verify.sh Verification Harness", () => {
+      const adr0008 = readFileSync(
+        resolve(rootDir, "docs/adr/0008-testing-strategy-and-runtime-verification.md"),
+        "utf8",
+      );
+      expect(adr0008).toContain("test:unit");
+      expect(adr0008).toContain("test:server");
+      expect(adr0008).toContain("verify.sh");
+      expect(adr0008).toContain("Verification Harness");
+      expect(adr0008).toContain("Bash 3.2");
+    });
+
+    it(".gitignore excludes .verification/ evidence directories", () => {
+      const gitignore = readFileSync(resolve(rootDir, ".gitignore"), "utf8");
+      expect(gitignore).toMatch(/^\.verification\/?$/m);
     });
 
     it("ADR-0009 and ADR-0010 document strict Biome CI, Contract Dump, worktree hooks, and Coolify deploy", () => {
@@ -331,6 +350,45 @@ describe("Documentation Suite & Verification Skill Hygiene", () => {
       expect(content).toContain("live-tasks");
       expect(content).toContain("files-upload-and-download");
       expect(content).toContain("observability-and-headers");
+    });
+
+    it("SKILL.md invokes verify.sh for launch, doctor, drive, and cleanup", () => {
+      const content = readFileSync(skillPath, "utf8");
+      expect(content).toContain("verify.sh");
+      expect(content).toContain("verify.sh launch");
+      expect(content).toContain("verify.sh doctor");
+      expect(content).toContain("verify.sh drive");
+      expect(content).toContain("verify.sh cleanup");
+    });
+
+    it("verify.sh exists, is executable, passes bash -n, and obeys Bash 3.2 & PID-group hygiene", () => {
+      const verifyScriptPath = resolve(
+        rootDir,
+        ".agents/skills/verify-tanstack-open-api/verify.sh",
+      );
+      expect(existsSync(verifyScriptPath)).toBe(true);
+
+      const mode = statSync(verifyScriptPath).mode;
+      expect(mode & 0o111, "verify.sh must have executable permission bits").not.toBe(0);
+
+      const syntaxCheck = spawnSync("bash", ["-n", verifyScriptPath], { encoding: "utf8" });
+      expect(syntaxCheck.status, syntaxCheck.stderr).toBe(0);
+
+      const script = readFileSync(verifyScriptPath, "utf8");
+      const codeLines = script
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("#"))
+        .join("\n");
+
+      // Bash 3.2 compatibility guardrails (macOS /bin/bash is 3.2.57)
+      expect(codeLines).not.toMatch(/\bdeclare\s+-A\b/);
+      expect(codeLines).not.toMatch(/\b(mapfile|readarray)\b/);
+      expect(codeLines).not.toMatch(/\|&/);
+      expect(codeLines).not.toMatch(/\bwait\s+-n\b/);
+      expect(codeLines).not.toMatch(/\$\{[^}]*(,,|\^\^)\}/);
+
+      // Process cleanup must target recorded PGID only, never kill by name
+      expect(codeLines).not.toMatch(/\b(pkill|killall)\b/);
     });
 
     it("features directory contains all 6 feature flow guides", () => {

@@ -14,7 +14,7 @@ export default defineConfig({
           environment: "happy-dom",
           setupFiles: ["src/test/setup.ts"],
           include: ["src/**/*.{test,spec}.{ts,tsx}"],
-          exclude: ["src/test/server.test.ts"],
+          exclude: ["src/test/server.test.ts", "src/test/verify-harness.test.ts"],
         },
       },
       {
@@ -24,7 +24,7 @@ export default defineConfig({
           globals: true,
           environment: "node",
           setupFiles: ["src/test/setup.ts"],
-          include: ["src/test/server.test.ts"],
+          include: ["src/test/server.test.ts", "src/test/verify-harness.test.ts"],
         },
       },
     ],
