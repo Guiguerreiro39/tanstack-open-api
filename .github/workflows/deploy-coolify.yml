@@ -1,0 +1,85 @@
+name: Deploy to Coolify
+
+on:
+  workflow_call:
+    inputs:
+      force:
+        description: Force rebuild and redeploy in Coolify (appends force=true)
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      COOLIFY_WEBHOOK_URL:
+        description: Coolify deployment webhook URL
+        required: false
+      COOLIFY_TOKEN:
+        description: Coolify API bearer token
+        required: false
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Force rebuild and redeploy in Coolify (appends force=true)
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Trigger Coolify Deployment
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Coolify deploy webhook
+        shell: bash
+        env:
+          COOLIFY_WEBHOOK_URL: ${{ secrets.COOLIFY_WEBHOOK_URL }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          FORCE_DEPLOY: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${COOLIFY_WEBHOOK_URL:-}" ] || [ -z "${COOLIFY_TOKEN:-}" ]; then
+            echo "::notice::Coolify deployment skipped because COOLIFY_WEBHOOK_URL or COOLIFY_TOKEN secret is not configured."
+            exit 0
+          fi
+
+          target_url="$COOLIFY_WEBHOOK_URL"
+          if [ "${FORCE_DEPLOY:-false}" = "true" ]; then
+            case "$target_url" in
+              *force=false*)
+                target_url="${target_url/force=false/force=true}"
+                ;;
+              *force=true*)
+                ;;
+              *\?*)
+                target_url="${target_url}&force=true"
+                ;;
+              *)
+                target_url="${target_url}?force=true"
+                ;;
+            esac
+          fi
+
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+
+          if ! http_status="$(
+            curl -s \
+              --output "$response_file" \
+              --write-out "%{http_code}" \
+              --request GET \
+              --header "Authorization: Bearer ${COOLIFY_TOKEN}" \
+              --max-time 30 \
+              "$target_url"
+          )"; then
+            echo "::error::Coolify webhook request failed due to a network or transport error." >&2
+            exit 1
+          fi
+
+          if [ "$http_status" -lt 200 ] || [ "$http_status" -ge 300 ]; then
+            echo "::error::Coolify webhook failed with HTTP status ${http_status}." >&2
+            exit 1
+          fi
+
+          echo "Coolify deployment triggered successfully (HTTP ${http_status})."

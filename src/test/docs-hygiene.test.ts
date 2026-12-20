@@ -58,6 +58,7 @@ describe("Documentation Suite & Verification Skill Hygiene", () => {
         "test:coverage",
         "generate:api",
         "sync:api",
+        "sync:api:dump",
         "setup:ruleset",
       ];
       for (const script of requiredScripts) {
@@ -180,6 +181,17 @@ describe("Documentation Suite & Verification Skill Hygiene", () => {
       expect(content).toContain("VITE_API_URL");
       expect(content).toContain("API_INTERNAL_URL");
     });
+
+    it("documents port-free sync:api:dump, Coolify Compose integration, and full-stack Compose + Playwright E2E pattern", () => {
+      const content = readFileSync(devPath, "utf8");
+      expect(content).toContain("sync:api:dump");
+      expect(content).toContain("API_DIR");
+      expect(content).toContain("Coolify");
+      expect(content).toContain("COOLIFY_WEBHOOK_URL");
+      expect(content).toContain("COOLIFY_TOKEN");
+      expect(content).toContain("Playwright");
+      expect(content).toMatch(/Compose.*Playwright|Playwright.*E2E/i);
+    });
   });
 
   describe("Coding Standards & Agent Instructions", () => {
@@ -225,11 +237,34 @@ describe("Documentation Suite & Verification Skill Hygiene", () => {
       expect(content).toMatch(/Corepack/i);
     });
 
-    it("GLOSSARY.md defines Coding Standards", () => {
+    it("GLOSSARY.md defines Coding Standards and Contract Dump", () => {
       const glossaryPath = resolve(rootDir, "GLOSSARY.md");
       expect(existsSync(glossaryPath)).toBe(true);
       const content = readFileSync(glossaryPath, "utf8");
       expect(content).toContain("**Coding Standards**:");
+      expect(content).toContain("**Contract Dump**:");
+    });
+
+    it("ADR-0009 and ADR-0010 document strict Biome CI, Contract Dump, worktree hooks, and Coolify deploy", () => {
+      const adr0009 = readFileSync(
+        resolve(rootDir, "docs/adr/0009-biome-ci-pipeline-and-container-runtime.md"),
+        "utf8",
+      );
+      expect(adr0009).toContain("--error-on-warnings");
+      expect(adr0009).toContain("!!CHANGELOG.md");
+      expect(adr0009).toContain("useTailwindSortedClasses");
+      expect(adr0009).toContain(".node-version");
+      expect(adr0009).toContain('source("../")');
+      expect(adr0009).toContain("sync:api:dump");
+
+      const adr0010 = readFileSync(
+        resolve(rootDir, "docs/adr/0010-release-pipeline-and-git-governance.md"),
+        "utf8",
+      );
+      expect(adr0010).toContain("test -e .git");
+      expect(adr0010).toContain("!!CHANGELOG.md");
+      expect(adr0010).toContain("deploy-coolify.yml");
+      expect(adr0010).toContain("COOLIFY_WEBHOOK_URL");
     });
   });
 

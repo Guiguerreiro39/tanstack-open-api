@@ -1,6 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import lint from "@commitlint/lint";
 import load from "@commitlint/load";
 import type { LintOptions } from "@commitlint/types";
@@ -403,6 +413,52 @@ describe("Container Runtime & CI/CD Configurations", () => {
       expect(content).toContain("actions/attest-build-provenance@v2");
       expect(content).toContain("push-to-registry: true");
     });
+
+    it("chains an opt-in Coolify deploy job after publish-container when a release is created", () => {
+      const content = readFileSync(releaseWorkflowPath, "utf8");
+      expect(content).toContain("deploy:");
+      expect(content).toMatch(/needs:\s*\[release,\s*publish-container\]/);
+      expect(content).toContain("uses: ./.github/workflows/deploy-coolify.yml");
+      expect(content).toContain("secrets: inherit");
+    });
+  });
+
+  describe(".github/workflows/deploy-coolify.yml", () => {
+    const deployWorkflowPath = resolve(rootDir, ".github/workflows/deploy-coolify.yml");
+
+    it("exists and supports workflow_call and workflow_dispatch with optional force and secrets", () => {
+      expect(existsSync(deployWorkflowPath)).toBe(true);
+
+      const content = readFileSync(deployWorkflowPath, "utf8");
+      expect(content).toContain("workflow_call:");
+      expect(content).toContain("workflow_dispatch:");
+      expect(content).toContain("force:");
+      expect(content).toContain("type: boolean");
+      expect(content).toContain("COOLIFY_WEBHOOK_URL:");
+      expect(content).toContain("COOLIFY_TOKEN:");
+      expect(content).toContain("required: false");
+    });
+
+    it("skips cleanly when secrets are unset, handles force=true, sends Bearer auth, and fails loudly on non-2xx without leaking secrets", () => {
+      expect(existsSync(deployWorkflowPath)).toBe(true);
+
+      const content = readFileSync(deployWorkflowPath, "utf8");
+      // Secret-skip guard exits 0 cleanly
+      expect(content).toMatch(
+        /-z "\$\{COOLIFY_WEBHOOK_URL:-\}"[\s\S]*-z "\$\{COOLIFY_TOKEN:-\}"[\s\S]*exit 0/,
+      );
+      // Force query handling
+      expect(content).toContain("force=true");
+      // Bearer token auth header
+      expect(content).toContain("Authorization: Bearer");
+      // Non-2xx failure check
+      expect(content).toContain("%{http_code}");
+      expect(content).toMatch(/-lt 200[\s\S]*-ge 300[\s\S]*exit 1/);
+      // Never echo secret values directly
+      expect(content).not.toMatch(/echo[^\n]*\$\{?COOLIFY_TOKEN/);
+      expect(content).not.toMatch(/echo[^\n]*\$\{?COOLIFY_WEBHOOK_URL/);
+      expect(content).not.toMatch(/echo[^\n]*\$\{?target_url/);
+    });
   });
 
   describe("GitHub Repository Ruleset & Provisioning Script", () => {
@@ -502,6 +558,192 @@ describe("Container Runtime & CI/CD Configurations", () => {
       // Automerge devDependencies
       expect(content).toContain('"automerge": true');
       expect(content).toContain('"devDependencies"');
+    });
+  });
+
+  describe("scripts/sync-api-dump.sh (port-free Contract Dump)", () => {
+    const scriptPath = resolve(rootDir, "scripts/sync-api-dump.sh");
+    const pkgJsonPath = resolve(rootDir, "package.json");
+
+    it("is wired in package.json#scripts['sync:api:dump'], exists, and is executable", () => {
+      const pkgJson = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
+      expect(pkgJson.scripts?.["sync:api:dump"]).toBe("bash scripts/sync-api-dump.sh");
+      expect(existsSync(scriptPath)).toBe(true);
+      expect(() => accessSync(scriptPath, constants.X_OK)).not.toThrow();
+
+      const content = readFileSync(scriptPath, "utf8");
+      expect(content).toContain("../hono-open-api");
+      expect(content).toContain("openapi:dump");
+      expect(content).toContain("generate:api");
+    });
+
+    it("fails clearly without clobbering openapi.json when API_DIR is missing", () => {
+      const sandbox = mkdtempSync(join(tmpdir(), "sync-api-dump-missing-"));
+      try {
+        const originalSpec = '{"openapi":"3.1.0","info":{"title":"preserved"}}\n';
+        writeFileSync(join(sandbox, "openapi.json"), originalSpec, "utf8");
+
+        // biome-ignore lint/style/noProcessEnv: subprocess testing requires env options
+        const baseEnv = process.env;
+        const result = spawnSync("bash", [scriptPath], {
+          cwd: sandbox,
+          env: { ...baseEnv, API_DIR: join(sandbox, "does-not-exist") },
+          encoding: "utf8",
+        });
+
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toMatch(/API_DIR|not found|does not exist/i);
+        expect(readFileSync(join(sandbox, "openapi.json"), "utf8")).toBe(originalSpec);
+      } finally {
+        rmSync(sandbox, { recursive: true, force: true });
+      }
+    });
+
+    it("fails clearly without clobbering openapi.json when openapi:dump fails or outputs empty/invalid JSON", {
+      timeout: 15_000,
+    }, () => {
+      const sandbox = mkdtempSync(join(tmpdir(), "sync-api-dump-fail-"));
+      try {
+        const webDir = join(sandbox, "web");
+        const failingApiDir = join(sandbox, "failing-api");
+        const emptyApiDir = join(sandbox, "empty-api");
+        const invalidJsonApiDir = join(sandbox, "invalid-json-api");
+        const missingScriptApiDir = join(sandbox, "missing-script-api");
+        mkdirSync(webDir, { recursive: true });
+        mkdirSync(failingApiDir, { recursive: true });
+        mkdirSync(emptyApiDir, { recursive: true });
+        mkdirSync(invalidJsonApiDir, { recursive: true });
+        mkdirSync(missingScriptApiDir, { recursive: true });
+
+        const originalSpec = '{"openapi":"3.1.0","info":{"title":"keep-me"}}\n';
+        writeFileSync(join(webDir, "openapi.json"), originalSpec, "utf8");
+        writeFileSync(
+          join(webDir, "package.json"),
+          JSON.stringify({ name: "web-test", scripts: { "generate:api": "exit 0" } }),
+          "utf8",
+        );
+
+        writeFileSync(
+          join(failingApiDir, "package.json"),
+          JSON.stringify({
+            name: "failing-api",
+            scripts: { "openapi:dump": "echo partial && exit 1" },
+          }),
+          "utf8",
+        );
+        writeFileSync(
+          join(emptyApiDir, "package.json"),
+          JSON.stringify({
+            name: "empty-api",
+            scripts: { "openapi:dump": "true" },
+          }),
+          "utf8",
+        );
+        writeFileSync(
+          join(invalidJsonApiDir, "package.json"),
+          JSON.stringify({
+            name: "invalid-json-api",
+            scripts: { "openapi:dump": "echo not-json" },
+          }),
+          "utf8",
+        );
+        writeFileSync(
+          join(missingScriptApiDir, "package.json"),
+          JSON.stringify({ name: "missing-script-api", scripts: {} }),
+          "utf8",
+        );
+
+        // biome-ignore lint/style/noProcessEnv: subprocess testing requires env options
+        const baseEnv = process.env;
+
+        const failResult = spawnSync("bash", [scriptPath], {
+          cwd: webDir,
+          env: { ...baseEnv, API_DIR: failingApiDir },
+          encoding: "utf8",
+        });
+        expect(failResult.status).not.toBe(0);
+        expect(failResult.stderr).toMatch(/openapi:dump.*failed/i);
+        expect(readFileSync(join(webDir, "openapi.json"), "utf8")).toBe(originalSpec);
+
+        const emptyResult = spawnSync("bash", [scriptPath], {
+          cwd: webDir,
+          env: { ...baseEnv, API_DIR: emptyApiDir },
+          encoding: "utf8",
+        });
+        expect(emptyResult.status).not.toBe(0);
+        expect(emptyResult.stderr).toMatch(/empty output/i);
+        expect(readFileSync(join(webDir, "openapi.json"), "utf8")).toBe(originalSpec);
+
+        const invalidJsonResult = spawnSync("bash", [scriptPath], {
+          cwd: webDir,
+          env: { ...baseEnv, API_DIR: invalidJsonApiDir },
+          encoding: "utf8",
+        });
+        expect(invalidJsonResult.status).not.toBe(0);
+        expect(invalidJsonResult.stderr).toMatch(/valid JSON/i);
+        expect(readFileSync(join(webDir, "openapi.json"), "utf8")).toBe(originalSpec);
+
+        const missingScriptResult = spawnSync("bash", [scriptPath], {
+          cwd: webDir,
+          env: { ...baseEnv, API_DIR: missingScriptApiDir },
+          encoding: "utf8",
+        });
+        expect(missingScriptResult.status).not.toBe(0);
+        expect(missingScriptResult.stderr).toMatch(/openapi:dump.*not defined/i);
+        expect(readFileSync(join(webDir, "openapi.json"), "utf8")).toBe(originalSpec);
+      } finally {
+        rmSync(sandbox, { recursive: true, force: true });
+      }
+    });
+
+    it("atomically updates openapi.json and runs generate:api when openapi:dump succeeds", {
+      timeout: 15_000,
+    }, () => {
+      const sandbox = mkdtempSync(join(tmpdir(), "sync-api-dump-ok-"));
+      try {
+        const webDir = join(sandbox, "web");
+        const apiDir = join(sandbox, "hono-open-api");
+        mkdirSync(webDir, { recursive: true });
+        mkdirSync(apiDir, { recursive: true });
+
+        writeFileSync(join(webDir, "openapi.json"), '{"old":true}\n', "utf8");
+        writeFileSync(
+          join(webDir, "package.json"),
+          JSON.stringify({
+            name: "web-test",
+            scripts: {
+              "generate:api": "node -e \"require('fs').writeFileSync('generated.marker', 'ok')\"",
+            },
+          }),
+          "utf8",
+        );
+        writeFileSync(
+          join(apiDir, "package.json"),
+          JSON.stringify({
+            name: "api-test",
+            scripts: {
+              "openapi:dump":
+                "node -e \"console.log(JSON.stringify({ openapi: '3.1.0', info: { title: 'dumped' } }))\"",
+            },
+          }),
+          "utf8",
+        );
+
+        // biome-ignore lint/style/noProcessEnv: subprocess testing requires env options
+        const baseEnv = process.env;
+        const result = spawnSync("bash", [scriptPath], {
+          cwd: webDir,
+          env: { ...baseEnv, API_DIR: apiDir },
+          encoding: "utf8",
+        });
+
+        expect(result.status, `stderr: ${result.stderr}\nstdout: ${result.stdout}`).toBe(0);
+        const updatedSpec = JSON.parse(readFileSync(join(webDir, "openapi.json"), "utf8"));
+        expect(updatedSpec).toEqual({ openapi: "3.1.0", info: { title: "dumped" } });
+        expect(readFileSync(join(webDir, "generated.marker"), "utf8")).toBe("ok");
+      } finally {
+        rmSync(sandbox, { recursive: true, force: true });
+      }
     });
   });
 });
