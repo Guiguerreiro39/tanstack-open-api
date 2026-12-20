@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import type React from "react";
 import { describe, expect, it } from "vitest";
+import { server } from "@/test/msw-server";
 import { Can } from "../can";
 
 function renderWithSession(ui: React.ReactElement, sessionData: unknown) {
@@ -106,5 +108,44 @@ describe("<Can /> RBAC Guard Component", () => {
     );
 
     expect(screen.getByText("Direct Admin Access")).toBeInTheDocument();
+  });
+
+  it("renders fallback instead of protected children when session is null (unauthenticated)", () => {
+    renderWithSession(
+      <Can action="read" fallback={<span>Access Denied</span>} resource="task">
+        <span>Secret Task Content</span>
+      </Can>,
+      null,
+    );
+
+    expect(screen.queryByText("Secret Task Content")).toBeNull();
+    expect(screen.getByText("Access Denied")).toBeInTheDocument();
+  });
+
+  it("does not clobber the ['auth', 'session'] queryFn when mounted before refetchQueries", async () => {
+    let networkFetchCount = 0;
+    server.use(
+      http.get("*/api/auth/get-session", () => {
+        networkFetchCount++;
+        return HttpResponse.json({
+          user: { id: "u-refetched", role: "admin", email: "a@a.com" },
+          session: { id: "s-1", userId: "u-refetched" },
+        });
+      }),
+    );
+
+    const queryClient = new QueryClient();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Can action="read" resource="task">
+          <span>Protected Content</span>
+        </Can>
+      </QueryClientProvider>,
+    );
+
+    await queryClient.refetchQueries({ queryKey: ["auth", "session"] });
+
+    expect(networkFetchCount).toBe(1);
   });
 });

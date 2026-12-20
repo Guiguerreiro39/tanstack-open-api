@@ -3,6 +3,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { mockAuthSession, server } from "@/test/msw-server";
 import { renderAppRoutes } from "@/test/render";
+import { sanitizeRedirect } from "../model/schemas";
 
 describe("Auth Routes & Guards", () => {
   it("renders protected _app dashboard for authenticated user", async () => {
@@ -129,5 +130,14 @@ describe("Auth Routes & Guards", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/");
     });
+  });
+});
+
+describe("sanitizeRedirect", () => {
+  it("blocks backslash open-redirect bypasses such as /\\evil.com", () => {
+    expect(sanitizeRedirect("/\\evil.com")).toBe("/");
+    expect(sanitizeRedirect("//evil.com")).toBe("/");
+    expect(sanitizeRedirect("https://evil.com")).toBe("/");
+    expect(sanitizeRedirect("/tasks")).toBe("/tasks");
   });
 });
