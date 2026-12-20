@@ -31,13 +31,16 @@ pnpm build         # Build production client and server bundles
 | `start`         | `node server.mjs`                       | Run Node 24 production server with static serving & reverse proxy      |
 | `serve`         | `vite preview`                          | Preview production build locally via Vite                              |
 | `typecheck`     | `tsc --noEmit`                          | Check TypeScript types without emitting artifacts                      |
-| `lint`          | `biome check .`                         | Verify code style, imports, and accessibility rules                    |
+| `lint`          | `biome check --error-on-warnings .`     | Verify code style, imports, and accessibility rules                    |
 | `lint:fix`      | `biome check --write .`                 | Apply safe auto-fixes for formatting and import sorting                |
-| `test`          | `vitest run --project unit`             | Execute unit, contract, and boundary test suites                       |
-| `test:watch`    | `vitest --project unit`                 | Run Vitest in interactive watch mode                                   |
+| `test`          | `vitest run`                            | Execute all Vitest projects (`unit` and `server`)                      |
+| `test:unit`     | `vitest run --project unit`             | Execute socket-free `happy-dom` unit, contract, and hygiene suites     |
+| `test:server`   | `vitest run --project server`           | Execute loopback Node production server and reverse-proxy tests        |
+| `test:watch`    | `vitest --project unit`                 | Run Vitest `unit` project in interactive watch mode                    |
 | `test:coverage` | `vitest run --project unit --coverage`  | Generate test coverage report via `@vitest/coverage-v8`                |
 | `generate:api`  | `orval`                                 | Regenerate API contracts and Effect schemas from `openapi.json`        |
 | `sync:api`      | `curl ... && orval`                     | Fetch OpenAPI spec from running `hono-open-api` and regenerate         |
+| `sync:api:dump` | `bash scripts/sync-api-dump.sh`         | Port-free Contract Dump from sibling `hono-open-api` and regenerate    |
 | `setup:ruleset` | `bash scripts/setup-github-rulesets.sh` | Idempotently provision GitHub Repository Rulesets via `gh api`         |
 
 ## Route & Feature Slice Architecture

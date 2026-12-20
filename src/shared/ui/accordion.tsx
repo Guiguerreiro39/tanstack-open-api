@@ -29,7 +29,7 @@ export function AccordionTrigger({
     <AccordionPrimitive.Header className="flex">
       <AccordionPrimitive.Trigger
         className={cn(
-          "text-foreground hover:text-primary flex flex-1 items-center justify-between py-4 font-semibold transition-all [&[data-state=open]>svg]:rotate-180",
+          "text-foreground hover:text-primary flex flex-1 items-center justify-between py-4 font-semibold transition-colors [&[data-state=open]>svg]:rotate-180",
           className,
         )}
         data-slot="accordion-trigger"

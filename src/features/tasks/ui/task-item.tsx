@@ -19,7 +19,7 @@ export function TaskItemView({ task, onToggle, onDelete, className }: TaskItemVi
   return (
     <Card
       className={cn(
-        "shadow-tactile border-outline-variant/40 flex w-full flex-row items-center justify-between gap-4 rounded-2xl border p-4 transition-all duration-200",
+        "shadow-tactile border-outline-variant/40 flex w-full flex-row items-center justify-between gap-4 rounded-2xl border p-4 transition-[background-color,border-color,box-shadow,opacity,transform] duration-200",
         isCompleted ? "bg-surface-container-low opacity-80" : "bg-card hover:translate-y-[-1px]",
         className,
       )}

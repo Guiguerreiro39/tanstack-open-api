@@ -63,3 +63,15 @@ _Avoid_: Two-step upload, chunked upload, direct S3 upload
 **Test Harness**:
 The boundary-interception test assembly in `src/test/` (`renderAppRoutes`, `renderWithProviders`, MSW `msw-server`, `MockEventSource`, `MockXMLHttpRequest`, and `SpyObservabilityAdapter`) that mounts the real `Composition Root` and replaces external I/O without internal `vi.mock()` calls.
 _Avoid_: Mock wrapper, shallow renderer, module mock suite
+
+**Coding Standards**:
+The human-judgement frontend review checklist in `CODING_STANDARDS.md` covering stateful-UI correctness rules (route/search-param identity transitions, `validateSearch` primitive coercion, deferred-mutation undo stores, modal/keyboard stacking, and custom listbox pointer focus) that complement mechanical Biome and hygiene test checks.
+_Avoid_: Style guide, linter rules, formatting spec
+
+**Contract Dump**:
+A port-free OpenAPI specification export executed directly against a local `hono-open-api` checkout (`pnpm sync:api:dump`, defaulting `API_DIR` to `../hono-open-api`) that atomically updates `./openapi.json` and regenerates Orval `Contract`s without starting a live HTTP server.
+_Avoid_: Live curl sync, manual schema copy, static swagger export
+
+**Verification Harness**:
+The Bash 3.2-compatible executable runtime verification script (`.agents/skills/verify-tanstack-open-api/verify.sh`) implementing `launch`, `doctor`, `drive`, and `cleanup` against a live `node server.mjs` instance with port-collision guards, detached PID-group lifecycle management, isolated private cookie jars, and timestamped sanitized evidence bundles under `.verification/`.
+_Avoid_: Manual runbook, ad hoc curl notes, E2E test suite

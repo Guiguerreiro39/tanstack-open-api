@@ -85,6 +85,27 @@ describe("RBAC Permissions Matrix & Helpers", () => {
       );
       expect(hasPermission({ user: adminUser, resource: othersTask, action: "delete" })).toBe(true);
     });
+
+    it("denies access to unauthenticated visitors with null user and undefined role", () => {
+      expect(
+        hasPermission({
+          user: null,
+          role: undefined,
+          resource: "task",
+          action: "read",
+        }),
+      ).toBe(false);
+    });
+
+    it("denies member permissions on undefined or unlisted resources", () => {
+      expect(
+        hasPermission({
+          role: "member",
+          resource: "billing",
+          action: "delete",
+        }),
+      ).toBe(false);
+    });
   });
 
   describe("canAccessResource", () => {

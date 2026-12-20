@@ -1,10 +1,12 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { Schema } from "effect";
+import { HttpResponse, http } from "msw";
 import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineContract, SchemaDecodeError } from "@/shared/api/contracts";
 import { MockEventSource } from "@/test/mock-event-source";
+import { server } from "@/test/msw-server";
 import { useLiveQuery } from "../use-live-query";
 
 function TestWrapper({ client, children }: { client: QueryClient; children: React.ReactNode }) {
@@ -270,5 +272,141 @@ describe("useLiveQuery hook", () => {
     expect(onStreamError).toHaveBeenCalledWith(expect.any(SchemaDecodeError));
     // Cache remains unchanged
     expect(queryClient.getQueryData(["tasks", "list"])).toEqual(validData);
+  });
+
+  it("sends X-Request-Id and traceparent headers when connecting in Bearer token mode", async () => {
+    let capturedHeaders: Headers | null = null;
+
+    server.use(
+      http.get("/api/v1/tasks/live", ({ request }) => {
+        capturedHeaders = request.headers;
+        return new HttpResponse("event: ping\ndata: {}\n\n", {
+          headers: {
+            "Content-Type": "text/event-stream",
+          },
+        });
+      }),
+    );
+
+    const queryClient = new QueryClient();
+
+    renderHook(
+      () =>
+        useLiveQuery({
+          queryOptions: {
+            queryKey: ["tasks", "list"],
+            queryFn: async () => ({ data: [], meta: { nextCursor: null, hasMore: false } }),
+          },
+          descriptor: tasksContract,
+          liveUrl: "/api/v1/tasks/live",
+          bearerToken: "test-token-xyz",
+        }),
+      { wrapper: ({ children }) => <TestWrapper client={queryClient}>{children}</TestWrapper> },
+    );
+
+    await waitFor(() => {
+      expect(capturedHeaders).not.toBeNull();
+    });
+
+    const headers = capturedHeaders as unknown as Headers;
+    expect(headers.get("x-request-id")).toBeTruthy();
+    expect(headers.get("traceparent")).toBeTruthy();
+  });
+
+  it("preserves newly created server task swapped in onSuccess when a concurrent SSE update buffers during mutation", async () => {
+    const queryClient = new QueryClient();
+    const liveUrl = "/api/v1/tasks/live";
+
+    const initialData = {
+      data: [{ id: "t1", name: "Task 1", done: false }],
+      meta: { nextCursor: null, hasMore: false },
+    };
+    queryClient.setQueryData(["/api/v1/tasks"], initialData);
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <TestWrapper client={queryClient}>{children}</TestWrapper>
+    );
+
+    renderHook(
+      () =>
+        useLiveQuery({
+          queryOptions: {
+            queryKey: ["/api/v1/tasks"],
+            queryFn: async () => initialData,
+          },
+          descriptor: tasksContract,
+          liveUrl,
+          mutationKey: ["tasks", "mutation"],
+        }),
+      { wrapper },
+    );
+
+    const instance = MockEventSource.instances.get("/api/v1/tasks/live");
+    expect(instance).toBeDefined();
+
+    let resolvePost: (data: unknown) => void = () => {};
+    const postPromise = new Promise((res) => {
+      resolvePost = res;
+    });
+
+    const { result: mutationResult } = renderHook(
+      () =>
+        useMutation({
+          mutationKey: ["tasks", "mutation", "create"],
+          mutationFn: () => postPromise,
+          onMutate: () => {
+            const optimistic = {
+              data: [
+                { id: "optimistic-new", name: "My New Task", done: false },
+                ...initialData.data,
+              ],
+              meta: { nextCursor: null, hasMore: false },
+            };
+            queryClient.setQueryData(["/api/v1/tasks"], optimistic);
+          },
+          onSuccess: (serverTask: unknown) => {
+            queryClient.setQueriesData({ queryKey: ["/api/v1/tasks"] }, (old: unknown) => {
+              const current = old as typeof initialData | undefined;
+              if (!current) return current;
+              return {
+                ...current,
+                data: current.data.map((item) =>
+                  item.id === "optimistic-new"
+                    ? (serverTask as (typeof initialData.data)[0])
+                    : item,
+                ),
+              };
+            });
+          },
+        }),
+      { wrapper },
+    );
+
+    act(() => {
+      mutationResult.current.mutate();
+    });
+
+    expect(queryClient.isMutating({ mutationKey: ["tasks", "mutation"] })).toBe(1);
+
+    const concurrentSseSnapshot = {
+      data: [{ id: "t1", name: "Task 1 (renamed by peer)", done: false }],
+      meta: { nextCursor: null, hasMore: false },
+    };
+
+    act(() => {
+      instance?.emit("update", concurrentSseSnapshot);
+    });
+
+    const realServerTask = { id: "real-server-id", name: "My New Task", done: false };
+    await act(async () => {
+      resolvePost(realServerTask);
+      await postPromise;
+    });
+
+    const finalCache = queryClient.getQueryData<typeof initialData>(["/api/v1/tasks"]);
+    const hasNewTask = finalCache?.data?.some(
+      (t: (typeof initialData.data)[0]) => t.id === "real-server-id",
+    );
+    expect(hasNewTask).toBe(true);
   });
 });
