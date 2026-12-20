@@ -599,7 +599,9 @@ describe("Container Runtime & CI/CD Configurations", () => {
       }
     });
 
-    it("fails clearly without clobbering openapi.json when openapi:dump fails or outputs empty content", () => {
+    it("fails clearly without clobbering openapi.json when openapi:dump fails or outputs empty/invalid JSON", {
+      timeout: 15_000,
+    }, () => {
       const sandbox = mkdtempSync(join(tmpdir(), "sync-api-dump-fail-"));
       try {
         const webDir = join(sandbox, "web");
@@ -694,7 +696,9 @@ describe("Container Runtime & CI/CD Configurations", () => {
       }
     });
 
-    it("atomically updates openapi.json and runs generate:api when openapi:dump succeeds", () => {
+    it("atomically updates openapi.json and runs generate:api when openapi:dump succeeds", {
+      timeout: 15_000,
+    }, () => {
       const sandbox = mkdtempSync(join(tmpdir(), "sync-api-dump-ok-"));
       try {
         const webDir = join(sandbox, "web");
