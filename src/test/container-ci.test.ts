@@ -9,6 +9,14 @@ import { describe, expect, it } from "vitest";
 describe("Container Runtime & CI/CD Configurations", () => {
   const rootDir = process.cwd();
 
+  describe(".node-version", () => {
+    it("exists and pins Node 24", () => {
+      const nodeVersionPath = resolve(rootDir, ".node-version");
+      expect(existsSync(nodeVersionPath)).toBe(true);
+      expect(readFileSync(nodeVersionPath, "utf8").trim()).toBe("24");
+    });
+  });
+
   describe("Dockerfile", () => {
     it("exists and specifies a 5-stage multi-arch build based on node:24-slim", () => {
       const dockerfilePath = resolve(rootDir, "Dockerfile");
@@ -77,7 +85,7 @@ describe("Container Runtime & CI/CD Configurations", () => {
       expect(content).toMatch(/node-version:\s*"?24"?/);
       expect(content).toContain("pnpm generate:api");
       expect(content).toContain("git diff --exit-code src/shared/api/generated");
-      expect(content).toContain("pnpm biome ci .");
+      expect(content).toContain("pnpm biome ci --error-on-warnings .");
       expect(content).toContain("pnpm typecheck");
       expect(content).toContain("pnpm test");
       expect(content).toContain("pnpm build");
@@ -160,6 +168,21 @@ describe("Container Runtime & CI/CD Configurations", () => {
     });
   });
 
+  describe("biome.json and strict lint scripts", () => {
+    it("ignores CHANGELOG.md, disables nursery useTailwindSortedClasses, and enforces --error-on-warnings in package.json lint", () => {
+      const biomeConfigPath = resolve(rootDir, "biome.json");
+      expect(existsSync(biomeConfigPath)).toBe(true);
+
+      const biomeConfig = JSON.parse(readFileSync(biomeConfigPath, "utf8"));
+      expect(biomeConfig.files?.includes).toContain("!!CHANGELOG.md");
+      expect(biomeConfig.linter?.rules?.nursery?.useTailwindSortedClasses).toBe("off");
+
+      const packageJsonPath = resolve(rootDir, "package.json");
+      const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8"));
+      expect(packageJson.scripts?.lint).toBe("biome check --error-on-warnings .");
+    });
+  });
+
   describe("lefthook.yml", () => {
     const lefthookPath = resolve(rootDir, "lefthook.yml");
 
@@ -169,17 +192,20 @@ describe("Container Runtime & CI/CD Configurations", () => {
       const content = readFileSync(lefthookPath, "utf8");
       expect(content).toContain("pre-commit:");
       expect(content).toContain("stage_fixed: true");
-      expect(content).toMatch(/biome check --write/);
+      expect(content).toMatch(/biome check --write .*--error-on-warnings/);
       expect(content).toContain("commit-msg:");
       expect(content).toMatch(/commitlint --edit/);
       expect(content).toContain("pre-push:");
       expect(content).toContain("scripts/check-branch-push.sh");
     });
 
-    it("package.json chains lefthook install into prepare script", () => {
+    it("package.json chains worktree-safe lefthook install into prepare script", () => {
       const packageJsonPath = resolve(rootDir, "package.json");
       const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8"));
       expect(packageJson.scripts?.prepare).toContain("lefthook install");
+      expect(packageJson.scripts?.prepare).toContain("test -e .git");
+      expect(packageJson.scripts?.prepare).not.toContain("test -d .git");
+      expect(packageJson.scripts?.prepare).toContain("|| true");
     });
   });
 

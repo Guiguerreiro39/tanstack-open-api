@@ -27,7 +27,22 @@
 - **Issue**: TanStack Start uses a default internal hydration script when `src/client.tsx` is missing, which silently bypasses React 19's `onUncaughtError`, `onCaughtError`, and `onRecoverableError` hooks.
 - **Remedy**: Maintain `src/client.tsx` with `hydrateRoot(document, <StartClient />, { onUncaughtError, onCaughtError, onRecoverableError })` wired to `observability.captureReactError`.
 
-### 6. Git Hooks in Containerized Environments (`lefthook install` in `prepare`)
+### 6. Git Hooks in Containerized Environments & Worktrees (`lefthook install` in `prepare`)
 
-- **Issue**: Running `lefthook install` directly in `package.json#scripts.prepare` fails inside Docker builds (`node:24-slim` during `pnpm install --frozen-lockfile`) because `.git` is omitted via `.dockerignore` and the `git` binary is not installed, causing `Error: exec: "git": executable file not found in $PATH`.
-- **Remedy**: Guard `lefthook install` with `(test -d .git && lefthook install || true)` in `package.json#scripts.prepare` so hooks install automatically in local git worktrees while gracefully skipping in Docker builds and headless non-git environments.
+- **Issue**: Running `lefthook install` directly in `package.json#scripts.prepare` fails inside Docker builds (`node:24-slim` during `pnpm install --frozen-lockfile`) because `.git` is omitted via `.dockerignore` and the `git` binary is not installed, causing `Error: exec: "git": executable file not found in $PATH`. Conversely, guarding with a directory-only check skips Git worktrees because `.git` is a pointer file there.
+- **Remedy**: Guard `lefthook install` with `(test -e .git && lefthook install || true)` in `package.json#scripts.prepare` so hooks install automatically in both standard clones and Git worktrees while gracefully skipping in Docker builds and headless non-git environments.
+
+### 7. Release-Please `CHANGELOG.md` vs Biome CI
+
+- **Issue**: Release-Please generates `CHANGELOG.md` with Markdown conventions that Biome flags as formatting/lint errors, breaking automated Release PR checks when CI runs `pnpm biome ci --error-on-warnings .`.
+- **Remedy**: Keep `"!!CHANGELOG.md"` in `biome.json#files.includes` so Biome ignores the generated changelog while continuing to enforce `--error-on-warnings` across all source and config files.
+
+### 8. Regenerating TanStack Router `src/routeTree.gen.ts`
+
+- **Issue**: Running the standalone `tsr generate` CLI (`@tanstack/router-cli`) instead of Vite's `@tanstack/router-plugin` can emit route tree output that diverges from `vite.config.ts` formatting/options and fails CI's `git diff --exit-code src/routeTree.gen.ts` check.
+- **Remedy**: Always regenerate `src/routeTree.gen.ts` by running `pnpm build` (or `pnpm dev`), never standalone `tsr generate`, and verify `git diff --exit-code src/routeTree.gen.ts` is clean before committing.
+
+### 9. Offline & Sandboxed Corepack Fallbacks
+
+- **Issue**: `package.json#packageManager` pins `pnpm@10.19.0`. In offline or network-restricted agent sandboxes where Corepack has not cached that exact tarball, running `pnpm` via a Corepack shim can hang or fail attempting to contact `registry.npmjs.org`.
+- **Remedy**: Use the locally installed `pnpm` binary directly (or ensure the `pnpm@10.19.0` Corepack cache is populated ahead of time and set `COREPACK_ENABLE_DOWNLOAD_PROMPT=0`), and avoid modifying `packageManager` to work around local sandbox restrictions.

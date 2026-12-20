@@ -13,7 +13,7 @@
     "start": "node server.mjs",
     "serve": "vite preview",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check .",
+    "lint": "biome check --error-on-warnings .",
     "lint:fix": "biome check --write .",
     "test": "vitest run --project unit",
     "test:watch": "vitest --project unit",
@@ -21,7 +21,7 @@
     "generate:api": "orval",
     "sync:api": "curl -fsS http://localhost:9999/doc > ./openapi.json && orval",
     "setup:ruleset": "bash scripts/setup-github-rulesets.sh",
-    "prepare": "effect-language-service patch && (test -d .git && lefthook install || true)"
+    "prepare": "effect-language-service patch && (test -e .git && lefthook install || true)"
   },
   "dependencies": {
     "@datadog/browser-logs": "^7.17.1",
