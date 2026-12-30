@@ -206,9 +206,21 @@ describe("Container Runtime & CI/CD Configurations", () => {
       expect(content).toContain("commit-msg:");
       expect(content).toMatch(/commitlint --edit/);
       expect(content).toContain("pre-push:");
-      expect(content).toContain("files: echo scripts/check-branch-push.sh");
-      expect(content).toContain("use_stdin: true");
-      expect(content).toContain("run: bash {files}");
+      const lines = content.split("\n");
+      const prePushStart = lines.indexOf("pre-push:");
+      expect(prePushStart, "Expected a pre-push: section in lefthook.yml").toBeGreaterThanOrEqual(
+        0,
+      );
+      const nextSectionOffset = lines.slice(prePushStart + 1).findIndex((line) => /^\S/.test(line));
+      const prePushSection = lines
+        .slice(
+          prePushStart,
+          nextSectionOffset === -1 ? undefined : prePushStart + 1 + nextSectionOffset,
+        )
+        .join("\n");
+      expect(prePushSection).toContain("files: echo scripts/check-branch-push.sh");
+      expect(prePushSection).toContain("use_stdin: true");
+      expect(prePushSection).toContain("run: bash {files}");
     });
 
     it("package.json chains worktree-safe lefthook install into prepare script", () => {
@@ -430,10 +442,34 @@ describe("Container Runtime & CI/CD Configurations", () => {
 
     function extractDeployScript(workflowContent: string): string {
       const lines = workflowContent.split("\n");
-      const runLineIndex = lines.findIndex((line) => /^\s+run:\s*\|/.test(line));
-      expect(runLineIndex, "Expected a run: | block in deploy-coolify.yml").toBeGreaterThanOrEqual(
-        0,
+      const stepLineIndex = lines.findIndex((line) =>
+        /^\s*-\s+name:\s*Trigger Coolify deploy webhook\s*$/.test(line),
       );
+      expect(
+        stepLineIndex,
+        "Expected step '- name: Trigger Coolify deploy webhook' in deploy-coolify.yml",
+      ).toBeGreaterThanOrEqual(0);
+
+      const stepIndent = lines[stepLineIndex].match(/^(\s*)/)?.[1].length ?? 0;
+      let runLineIndex = -1;
+      for (let i = stepLineIndex + 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (line.trim() === "") {
+          continue;
+        }
+        const lineIndent = line.match(/^(\s*)/)?.[1].length ?? 0;
+        if (lineIndent <= stepIndent) {
+          break;
+        }
+        if (/^\s+run:\s*\|/.test(line)) {
+          runLineIndex = i;
+          break;
+        }
+      }
+      expect(
+        runLineIndex,
+        "Expected a run: | block inside 'Trigger Coolify deploy webhook' step",
+      ).toBeGreaterThanOrEqual(0);
 
       const runIndent = lines[runLineIndex].match(/^(\s*)/)?.[1].length ?? 0;
       const scriptLines: string[] = [];
