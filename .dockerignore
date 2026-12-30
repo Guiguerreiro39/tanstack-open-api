@@ -10,3 +10,4 @@ src/**/*.test.ts
 src/**/*.test.tsx
 src/test
 tests
+.worktrees
