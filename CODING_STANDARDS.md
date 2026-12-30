@@ -14,6 +14,7 @@ React preserves component instances when navigating between two URLs matched by 
 - **Prefer `key={entityId}` on the stateful subtree** rather than synchronizing props into state with ad-hoc `useEffect` chains.
 - **Guard in-flight async completions against stale identity.** When a view triggers a non-query async action (file preview, presigned upload, imperative stream), check that the active identity/signal still matches before writing results to local state.
 - **Avoid leaking unsaved form drafts across records.** Re-initialize TanStack Form instances via `key` or explicit `form.reset(nextDefaults)` whenever the backing record ID changes.
+- **Do not disable mount refetching with `refetchOnMount: false`.** Live TanStack Query hooks must allow mount refetches so navigating back to a route refreshes stale or mutated data (enforced by `src/shared/ui/__tests__/ui-hygiene.test.ts`).
 
 ---
 

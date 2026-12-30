@@ -57,6 +57,16 @@ function createSandboxRepo(sourceScriptPath: string): {
   };
 }
 
+function runWorktree(scriptPath: string, cwd: string, ...args: string[]) {
+  return spawnSync("bash", [scriptPath, ...args], { cwd, encoding: "utf8" });
+}
+
+function currentBranch(dir: string): string {
+  return spawnSync("git", ["-C", dir, "branch", "--show-current"], {
+    encoding: "utf8",
+  }).stdout.trim();
+}
+
 describe("scripts/worktree.sh and worktree hygiene", () => {
   const rootDir = process.cwd();
   const scriptPath = resolve(rootDir, "scripts/worktree.sh");
@@ -104,36 +114,28 @@ describe("scripts/worktree.sh and worktree hygiene", () => {
   it("creates branch worktrees with explicit and auto-derived slugs and symlinks node_modules", () => {
     const { sandbox, scriptPath: sandboxScript, cleanup } = createSandboxRepo(scriptPath);
     try {
-      const customResult = spawnSync(
-        "bash",
-        [sandboxScript, "add", "feat/my-branch", "HEAD", "custom-slug"],
-        { cwd: sandbox, encoding: "utf8" },
+      const customResult = runWorktree(
+        sandboxScript,
+        sandbox,
+        "add",
+        "feat/my-branch",
+        "HEAD",
+        "custom-slug",
       );
       expect(customResult.status, customResult.stderr).toBe(0);
       const customDir = join(sandbox, ".worktrees", "custom-slug");
       expect(realpathSync(customResult.stdout.trim())).toBe(realpathSync(customDir));
-      expect(
-        spawnSync("git", ["-C", customDir, "branch", "--show-current"], {
-          encoding: "utf8",
-        }).stdout.trim(),
-      ).toBe("feat/my-branch");
+      expect(currentBranch(customDir)).toBe("feat/my-branch");
       const customNodeModules = join(customDir, "node_modules");
       expect(lstatSync(customNodeModules).isSymbolicLink()).toBe(true);
       expect(realpathSync(customNodeModules)).toBe(realpathSync(join(sandbox, "node_modules")));
 
-      const autoResult = spawnSync("bash", [sandboxScript, "add", "feat/auto-slug"], {
-        cwd: sandbox,
-        encoding: "utf8",
-      });
+      const autoResult = runWorktree(sandboxScript, sandbox, "add", "feat/auto-slug");
       expect(autoResult.status, autoResult.stderr).toBe(0);
       const autoDir = join(sandbox, ".worktrees", "feat-auto-slug");
       expect(existsSync(autoDir)).toBe(true);
       expect(realpathSync(autoResult.stdout.trim())).toBe(realpathSync(autoDir));
-      expect(
-        spawnSync("git", ["-C", autoDir, "branch", "--show-current"], {
-          encoding: "utf8",
-        }).stdout.trim(),
-      ).toBe("feat/auto-slug");
+      expect(currentBranch(autoDir)).toBe("feat/auto-slug");
     } finally {
       cleanup();
     }
@@ -142,19 +144,12 @@ describe("scripts/worktree.sh and worktree hygiene", () => {
   it("creates a detached worktree with symlinked node_modules", () => {
     const { sandbox, scriptPath: sandboxScript, cleanup } = createSandboxRepo(scriptPath);
     try {
-      const detachResult = spawnSync("bash", [sandboxScript, "detach", "review-worktree", "HEAD"], {
-        cwd: sandbox,
-        encoding: "utf8",
-      });
+      const detachResult = runWorktree(sandboxScript, sandbox, "detach", "review-worktree", "HEAD");
       expect(detachResult.status, detachResult.stderr).toBe(0);
 
       const detachDir = join(sandbox, ".worktrees", "review-worktree");
       expect(realpathSync(detachResult.stdout.trim())).toBe(realpathSync(detachDir));
-      expect(
-        spawnSync("git", ["-C", detachDir, "branch", "--show-current"], {
-          encoding: "utf8",
-        }).stdout.trim(),
-      ).toBe("");
+      expect(currentBranch(detachDir)).toBe("");
       const detachedNodeModules = join(detachDir, "node_modules");
       expect(lstatSync(detachedNodeModules).isSymbolicLink()).toBe(true);
       expect(realpathSync(detachedNodeModules)).toBe(realpathSync(join(sandbox, "node_modules")));
@@ -168,22 +163,13 @@ describe("scripts/worktree.sh and worktree hygiene", () => {
     try {
       const invalidSlugs = ["../evil", "a/b", "..", ".", ""];
       for (const slug of invalidSlugs) {
-        const addResult = spawnSync("bash", [sandboxScript, "add", "feat/bad", "HEAD", slug], {
-          cwd: sandbox,
-          encoding: "utf8",
-        });
+        const addResult = runWorktree(sandboxScript, sandbox, "add", "feat/bad", "HEAD", slug);
         expect(addResult.status, `add slug=${JSON.stringify(slug)}`).not.toBe(0);
 
-        const detachResult = spawnSync("bash", [sandboxScript, "detach", slug, "HEAD"], {
-          cwd: sandbox,
-          encoding: "utf8",
-        });
+        const detachResult = runWorktree(sandboxScript, sandbox, "detach", slug, "HEAD");
         expect(detachResult.status, `detach slug=${JSON.stringify(slug)}`).not.toBe(0);
 
-        const rmResult = spawnSync("bash", [sandboxScript, "rm", slug], {
-          cwd: sandbox,
-          encoding: "utf8",
-        });
+        const rmResult = runWorktree(sandboxScript, sandbox, "rm", slug);
         expect(rmResult.status, `rm slug=${JSON.stringify(slug)}`).not.toBe(0);
         expect(rmResult.stderr, `rm slug=${JSON.stringify(slug)} stderr`).toMatch(/invalid/i);
       }
@@ -199,47 +185,38 @@ describe("scripts/worktree.sh and worktree hygiene", () => {
     const { sandbox, scriptPath: sandboxScript, cleanup } = createSandboxRepo(scriptPath);
     try {
       expect(
-        spawnSync("bash", [sandboxScript, "add", "feat/my-branch", "HEAD", "custom-slug"], {
-          cwd: sandbox,
-          encoding: "utf8",
-        }).status,
+        runWorktree(sandboxScript, sandbox, "add", "feat/my-branch", "HEAD", "custom-slug").status,
       ).toBe(0);
-      expect(
-        spawnSync("bash", [sandboxScript, "add", "feat/auto-slug"], {
-          cwd: sandbox,
-          encoding: "utf8",
-        }).status,
-      ).toBe(0);
-      expect(
-        spawnSync("bash", [sandboxScript, "detach", "review-worktree", "HEAD"], {
-          cwd: sandbox,
-          encoding: "utf8",
-        }).status,
-      ).toBe(0);
+      expect(runWorktree(sandboxScript, sandbox, "add", "feat/auto-slug").status).toBe(0);
+      expect(runWorktree(sandboxScript, sandbox, "detach", "review-worktree", "HEAD").status).toBe(
+        0,
+      );
 
       // Missing slug exits non-zero
-      expect(
-        spawnSync("bash", [sandboxScript, "rm"], { cwd: sandbox, encoding: "utf8" }).status,
-      ).not.toBe(0);
+      expect(runWorktree(sandboxScript, sandbox, "rm").status).not.toBe(0);
 
       // Invalid slug later in the list aborts before deleting earlier valid worktrees
-      const mixedRm = spawnSync("bash", [sandboxScript, "rm", "custom-slug", "../evil"], {
-        cwd: sandbox,
-        encoding: "utf8",
-      });
+      const mixedRm = runWorktree(sandboxScript, sandbox, "rm", "custom-slug", "../evil");
       expect(mixedRm.status).not.toBe(0);
       expect(existsSync(join(sandbox, ".worktrees", "custom-slug"))).toBe(true);
 
-      // Valid multi-slug rm removes all worktrees cleanly
-      const rmResult = spawnSync(
-        "bash",
-        [sandboxScript, "rm", "custom-slug", "feat-auto-slug", "review-worktree"],
-        { cwd: sandbox, encoding: "utf8" },
+      // Valid multi-slug rm removes all worktrees cleanly without deleting target node_modules
+      const rmResult = runWorktree(
+        sandboxScript,
+        sandbox,
+        "rm",
+        "custom-slug",
+        "feat-auto-slug",
+        "review-worktree",
       );
       expect(rmResult.status, rmResult.stderr).toBe(0);
       expect(existsSync(join(sandbox, ".worktrees", "custom-slug"))).toBe(false);
       expect(existsSync(join(sandbox, ".worktrees", "feat-auto-slug"))).toBe(false);
       expect(existsSync(join(sandbox, ".worktrees", "review-worktree"))).toBe(false);
+
+      const targetModulePath = join(sandbox, "node_modules", "fake-pkg", "index.js");
+      expect(existsSync(targetModulePath)).toBe(true);
+      expect(readFileSync(targetModulePath, "utf8")).toBe("module.exports = 1;\n");
     } finally {
       cleanup();
     }
