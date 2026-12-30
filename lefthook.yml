@@ -17,4 +17,8 @@ commit-msg:
 pre-push:
   commands:
     prevent-direct-main-push:
-      run: bash scripts/check-branch-push.sh
+      # Override Lefthook's default push-file diff check so the guard always runs
+      # even when HEAD is even with @{push} (e.g., pushing another ref or deleting main)
+      files: echo scripts/check-branch-push.sh
+      use_stdin: true
+      run: bash {files}
