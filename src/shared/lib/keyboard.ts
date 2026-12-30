@@ -107,3 +107,14 @@ export function isTopmostModalDialog(
   const openDialogs = getOpenModalDialogs(root);
   return openDialogs.length > 0 && openDialogs[openDialogs.length - 1] === dialogEl;
 }
+
+/**
+ * Returns `true` when any platform navigation modifier (`metaKey`, `ctrlKey`, or `altKey`)
+ * is pressed, leaving `shiftKey` distinct so handlers can avoid hijacking browser/OS navigation
+ * shortcuts such as `Alt+ArrowLeft` or `Cmd+ArrowLeft`.
+ */
+export function hasNavigationModifier(
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey">,
+): boolean {
+  return event.metaKey || event.ctrlKey || event.altKey;
+}

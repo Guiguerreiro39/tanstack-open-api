@@ -77,6 +77,46 @@ function findExactActiveOptionsWithoutIncludeSearch(source: string): string[] {
   return violations;
 }
 
+function stripComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, " "))
+    .replace(/\/\/[^\n]*/g, "");
+}
+
+function findUnguardedNavigationKeyHandlers(source: string): string[] {
+  const stripped = stripComments(source);
+  if (/\bhasNavigationModifier\s*\(/.test(stripped)) {
+    return [];
+  }
+
+  const navKeyHandlerRegex =
+    /(?:\b\w+\.)?\bkey\s*===?\s*["'](?:ArrowLeft|ArrowRight|Home|End)["']|["'](?:ArrowLeft|ArrowRight|Home|End)["']\s*===?\s*(?:\b\w+\.)?\bkey\b|\bcase\s+["'](?:ArrowLeft|ArrowRight|Home|End)["']\s*:/g;
+  const violations: string[] = [];
+
+  for (const match of stripped.matchAll(navKeyHandlerRegex)) {
+    const matchIndex = match.index ?? 0;
+    const line = stripped.slice(0, matchIndex).split("\n").length;
+    const snippet = match[0].replace(/\s+/g, " ").trim();
+    violations.push(`line ${line}: navigation key check "${snippet}" omits hasNavigationModifier`);
+  }
+
+  return violations;
+}
+
+function findRefetchOnMountFalse(source: string): string[] {
+  const stripped = stripComments(source);
+  const violations: string[] = [];
+
+  for (const match of stripped.matchAll(/\brefetchOnMount\s*:\s*false\b/g)) {
+    const matchIndex = match.index ?? 0;
+    const line = stripped.slice(0, matchIndex).split("\n").length;
+    const snippet = match[0].replace(/\s+/g, " ").trim();
+    violations.push(`line ${line}: "${snippet}" disables mount refetching`);
+  }
+
+  return violations;
+}
+
 describe("UI Hygiene Guardrails", () => {
   describe("TanStack Router activeOptions exact: true requires explicit includeSearch", () => {
     it("flags activeOptions objects with exact: true that omit includeSearch", () => {
@@ -131,6 +171,113 @@ describe("UI Hygiene Guardrails", () => {
       for (const file of files) {
         const text = readFileSync(file, "utf8");
         for (const violation of findExactActiveOptionsWithoutIncludeSearch(text)) {
+          violations.push(`${file}: ${violation}`);
+        }
+      }
+
+      expect(violations).toEqual([]);
+    });
+  });
+
+  describe("Navigation key handlers require hasNavigationModifier", () => {
+    it("flags ArrowLeft, ArrowRight, Home, and End checks that omit hasNavigationModifier", () => {
+      expect(findUnguardedNavigationKeyHandlers(`if (event.key === "ArrowLeft") prev();`)).toEqual([
+        `line 1: navigation key check "event.key === "ArrowLeft"" omits hasNavigationModifier`,
+      ]);
+      expect(findUnguardedNavigationKeyHandlers(`if (e.key === 'ArrowRight') next();`)).toEqual([
+        `line 1: navigation key check "e.key === 'ArrowRight'" omits hasNavigationModifier`,
+      ]);
+      expect(findUnguardedNavigationKeyHandlers(`switch (e.key) {\n  case "Home":\n}`)).toEqual([
+        `line 2: navigation key check "case "Home":" omits hasNavigationModifier`,
+      ]);
+      expect(findUnguardedNavigationKeyHandlers(`switch (e.key) {\n  case 'End':\n}`)).toEqual([
+        `line 2: navigation key check "case 'End':" omits hasNavigationModifier`,
+      ]);
+      expect(findUnguardedNavigationKeyHandlers(`if ('ArrowLeft' === e.key) prev();`)).toEqual([
+        `line 1: navigation key check "'ArrowLeft' === e.key" omits hasNavigationModifier`,
+      ]);
+
+      const commentOnlyFakeGuard = `
+        /* multi-line
+           hasNavigationModifier(event) */
+        // hasNavigationModifier(event)
+        if (event.key === "ArrowLeft") prev();
+      `;
+      expect(findUnguardedNavigationKeyHandlers(commentOnlyFakeGuard)).toEqual([
+        `line 5: navigation key check "event.key === "ArrowLeft"" omits hasNavigationModifier`,
+      ]);
+    });
+
+    it("allows navigation key handlers guarded by hasNavigationModifier, non-nav keys, and plain labels", () => {
+      const earlyReturn = `
+        if (hasNavigationModifier(event)) return;
+        if (event.key === "ArrowLeft") prev();
+      `;
+      const inlineNegated = `if (!hasNavigationModifier(e) && e.key === "End") jumpLast();`;
+      const nonNavKeys = `if (e.key === "Enter" || e.key === "Escape") close();`;
+      const plainLabel = `const navItem = { label: "Home", href: "/" };`;
+
+      expect(findUnguardedNavigationKeyHandlers(earlyReturn)).toEqual([]);
+      expect(findUnguardedNavigationKeyHandlers(inlineNegated)).toEqual([]);
+      expect(findUnguardedNavigationKeyHandlers(nonNavKeys)).toEqual([]);
+      expect(findUnguardedNavigationKeyHandlers(plainLabel)).toEqual([]);
+    });
+
+    it("enforces zero unguarded navigation key handlers across non-test src/**/*.{ts,tsx}", () => {
+      const files = getNonTestSourceFiles(join(process.cwd(), "src"));
+      expect(files.length).toBeGreaterThan(0);
+
+      const violations: string[] = [];
+      for (const file of files) {
+        const text = readFileSync(file, "utf8");
+        for (const violation of findUnguardedNavigationKeyHandlers(text)) {
+          violations.push(`${file}: ${violation}`);
+        }
+      }
+
+      expect(violations).toEqual([]);
+    });
+  });
+
+  describe("Query options forbid refetchOnMount: false", () => {
+    it("flags inline and multiline refetchOnMount: false options", () => {
+      const inlineBad = `useQuery({ queryKey: ["tasks"], refetchOnMount: false });`;
+      expect(findRefetchOnMountFalse(inlineBad)).toEqual([
+        `line 1: "refetchOnMount: false" disables mount refetching`,
+      ]);
+
+      const multilineBad = `
+        /* block
+           comment */
+        useQuery({
+          queryKey: ["tasks"],
+          refetchOnMount: false,
+        });
+      `;
+      expect(findRefetchOnMountFalse(multilineBad)).toEqual([
+        `line 6: "refetchOnMount: false" disables mount refetching`,
+      ]);
+    });
+
+    it("allows refetchOnMount: true, 'always', omitted options, and comments", () => {
+      expect(
+        findRefetchOnMountFalse(`useQuery({ queryKey: ["tasks"], refetchOnMount: true });`),
+      ).toEqual([]);
+      expect(
+        findRefetchOnMountFalse(`useQuery({ queryKey: ["tasks"], refetchOnMount: "always" });`),
+      ).toEqual([]);
+      expect(findRefetchOnMountFalse(`useQuery({ queryKey: ["tasks"] });`)).toEqual([]);
+      expect(findRefetchOnMountFalse(`// do not set refetchOnMount: false`)).toEqual([]);
+    });
+
+    it("enforces zero refetchOnMount: false occurrences across non-test src/**/*.{ts,tsx}", () => {
+      const files = getNonTestSourceFiles(join(process.cwd(), "src"));
+      expect(files.length).toBeGreaterThan(0);
+
+      const violations: string[] = [];
+      for (const file of files) {
+        const text = readFileSync(file, "utf8");
+        for (const violation of findRefetchOnMountFalse(text)) {
           violations.push(`${file}: ${violation}`);
         }
       }
