@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { hasOpenModalDialog, isEditableTarget, isTopmostModalDialog } from "../keyboard";
+import {
+  hasNavigationModifier,
+  hasOpenModalDialog,
+  isEditableTarget,
+  isTopmostModalDialog,
+} from "../keyboard";
 
 describe("Keyboard & Modal Stacking Utilities (src/shared/lib/keyboard.ts)", () => {
   afterEach(() => {
@@ -189,6 +194,27 @@ describe("Keyboard & Modal Stacking Utilities (src/shared/lib/keyboard.ts)", () 
 
       expect(hasOpenModalDialog()).toBe(false);
       expect(isTopmostModalDialog(dialog)).toBe(false);
+    });
+  });
+
+  describe("hasNavigationModifier", () => {
+    it("returns true when metaKey, ctrlKey, altKey, or any combination is pressed", () => {
+      expect(hasNavigationModifier({ metaKey: true, ctrlKey: false, altKey: false })).toBe(true);
+      expect(hasNavigationModifier({ metaKey: false, ctrlKey: true, altKey: false })).toBe(true);
+      expect(hasNavigationModifier({ metaKey: false, ctrlKey: false, altKey: true })).toBe(true);
+      expect(hasNavigationModifier({ metaKey: true, ctrlKey: true, altKey: false })).toBe(true);
+      expect(hasNavigationModifier({ metaKey: true, ctrlKey: false, altKey: true })).toBe(true);
+      expect(hasNavigationModifier({ metaKey: false, ctrlKey: true, altKey: true })).toBe(true);
+      expect(hasNavigationModifier({ metaKey: true, ctrlKey: true, altKey: true })).toBe(true);
+    });
+
+    it("returns false for shiftKey alone and for unmodified events", () => {
+      const shiftArrowLeft = new KeyboardEvent("keydown", {
+        key: "ArrowLeft",
+        shiftKey: true,
+      });
+      expect(hasNavigationModifier(shiftArrowLeft)).toBe(false);
+      expect(hasNavigationModifier({ metaKey: false, ctrlKey: false, altKey: false })).toBe(false);
     });
   });
 });
