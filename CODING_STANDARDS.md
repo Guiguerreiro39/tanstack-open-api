@@ -14,6 +14,7 @@ React preserves component instances when navigating between two URLs matched by 
 - **Prefer `key={entityId}` on the stateful subtree** rather than synchronizing props into state with ad-hoc `useEffect` chains.
 - **Guard in-flight async completions against stale identity.** When a view triggers a non-query async action (file preview, presigned upload, imperative stream), check that the active identity/signal still matches before writing results to local state.
 - **Avoid leaking unsaved form drafts across records.** Re-initialize TanStack Form instances via `key` or explicit `form.reset(nextDefaults)` whenever the backing record ID changes.
+- **Do not disable mount refetching with `refetchOnMount: false`.** Live TanStack Query hooks must allow mount refetches so navigating back to a route refreshes stale or mutated data (enforced by `src/shared/ui/__tests__/ui-hygiene.test.ts`).
 
 ---
 
@@ -44,6 +45,7 @@ Destructive or batch actions that offer an "Undo" toast/banner (deferring the ne
 Global `keydown` listeners (shortcuts like `/`, `n`, `Cmd+K`, or custom `Escape` handlers) easily hijack text entry or fire behind open dialogs, popovers, and nested modals.
 
 - **Ignore shortcuts when focus is inside an editable target.** Always guard global key handlers with `isEditableTarget(event.target)` (covering `<input>`, `<textarea>`, `<select>`, `contenteditable`, and `[role="textbox"]`) unless the shortcut is explicitly scoped to an editor.
+- **Guard navigation-key shortcuts with `hasNavigationModifier(event)`.** Return early when `metaKey`, `ctrlKey`, or `altKey` is pressed on `ArrowLeft`, `ArrowRight`, `Home`, or `End` handlers so app shortcuts never hijack browser/OS navigation shortcuts (such as `Alt+ArrowLeft` or `Cmd+ArrowLeft`).
 - **Suppress background shortcuts when a modal dialog is open.** Check `hasOpenModalDialog()` before executing page-level shortcuts so keypresses never mutate background lists while a dialog or alert dialog is open.
 - **Handle `Escape` and modal shortcuts only in the topmost dialog.** When dialogs, command palettes, or confirmation sheets stack, verify `isTopmostModalDialog(dialogEl)` before handling `Escape` or dialog-scoped shortcuts so inner overlays dismiss without closing outer modals.
 - **Restore focus on close.** Closing a modal or drawer must return focus to its trigger (or a logical fallback element if the trigger was deleted) rather than dropping focus to `document.body`.

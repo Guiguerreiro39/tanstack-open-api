@@ -332,7 +332,7 @@ This provisions `docs/github-ruleset.json` on the repository default branch, req
    - `COOLIFY_WEBHOOK_URL`: Coolify deployment webhook endpoint for the web resource/stack.
    - `COOLIFY_TOKEN`: Coolify API bearer token sent via `Authorization: Bearer <token>`.
 
-   When either secret is unset (for example on template clones or forks), the deploy job emits a skip notice and exits `0` cleanly without failing the release workflow. When configured, non-2xx HTTP responses fail the job loudly without echoing secret values.
+   When both secrets are unset (for example on template clones or forks), the deploy job emits a skip notice and exits `0` cleanly without failing the release workflow. If only one secret is configured, the job fails loudly with `::error::`. When both are configured, it triggers a serialized `POST` webhook request with strict `curl` timeouts (`--connect-timeout 15`, `--max-time 60`) and fails loudly on transport or non-2xx HTTP responses without echoing secret values.
 2. **Coolify Compose Service Configuration**:
    - Point your Coolify Compose service at the published multi-arch GHCR image (`ghcr.io/<owner>/<repo>:latest` or pinned semver tag `:X.Y.Z`)—or build from `Dockerfile` if passing custom `VITE_*` build arguments.
    - Set runtime environment variables: `NODE_ENV=production`, `PORT=3000`, `HOST=0.0.0.0`, and `API_INTERNAL_URL=http://<api-service>:9999` on the shared Coolify Docker network so `server.mjs` proxies `/api/*` and `/_storage/*` same-origin (`VITE_API_URL=""`).

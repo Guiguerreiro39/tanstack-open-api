@@ -40,6 +40,8 @@ Single-context layout (`GLOSSARY.md` + `docs/adr/` at repo root). See `docs/agen
 
 - **Verification gates.** Before reporting done, pass `pnpm generate:api && git diff --exit-code`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build` (checking `git diff --exit-code src/routeTree.gen.ts` — always regenerate `src/routeTree.gen.ts` via `pnpm build`, never standalone `tsr generate`), and execute `.agents/skills/verify-tanstack-open-api/SKILL.md` whenever routes, UI workflows, or runtime contracts change.
 
+- **Git worktrees.** Manage isolated worktrees with `scripts/worktree.sh` (`add`, `detach`, `rm`), which creates `.worktrees/<slug>` with `node_modules` symlinked from the main repository root when present.
+
 - **Commit conventions, releases, and branch protection.** Adhere to Conventional Commits 1.0.0 (`feat`, `fix`, `perf`, `refactor`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert` with lowercase subject, <= 100 char header) enforced locally via Lefthook (`commit-msg`, `pre-commit` Biome auto-stage, and `pre-push` direct-push guard) and remotely via PR title linting. Direct pushes to `main` are blocked except for author emergency bypass (`ALLOW_DIRECT_MAIN_PUSH=1` and Repository Admin role bypass in `docs/github-ruleset.json`). Automated releases, changelogs, multi-arch GHCR publishing, and SLSA build provenance attestations are managed via Release-Please (`.github/workflows/release.yml`, `ADR-0010`).
 
 ## Context pointers

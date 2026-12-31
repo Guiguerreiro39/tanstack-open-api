@@ -206,7 +206,21 @@ describe("Container Runtime & CI/CD Configurations", () => {
       expect(content).toContain("commit-msg:");
       expect(content).toMatch(/commitlint --edit/);
       expect(content).toContain("pre-push:");
-      expect(content).toContain("scripts/check-branch-push.sh");
+      const lines = content.split("\n");
+      const prePushStart = lines.indexOf("pre-push:");
+      expect(prePushStart, "Expected a pre-push: section in lefthook.yml").toBeGreaterThanOrEqual(
+        0,
+      );
+      const nextSectionOffset = lines.slice(prePushStart + 1).findIndex((line) => /^\S/.test(line));
+      const prePushSection = lines
+        .slice(
+          prePushStart,
+          nextSectionOffset === -1 ? undefined : prePushStart + 1 + nextSectionOffset,
+        )
+        .join("\n");
+      expect(prePushSection).toContain("files: echo scripts/check-branch-push.sh");
+      expect(prePushSection).toContain("use_stdin: true");
+      expect(prePushSection).toContain("run: bash {files}");
     });
 
     it("package.json chains worktree-safe lefthook install into prepare script", () => {
@@ -426,6 +440,130 @@ describe("Container Runtime & CI/CD Configurations", () => {
   describe(".github/workflows/deploy-coolify.yml", () => {
     const deployWorkflowPath = resolve(rootDir, ".github/workflows/deploy-coolify.yml");
 
+    function extractDeployScript(workflowContent: string): string {
+      const lines = workflowContent.split("\n");
+      const stepLineIndex = lines.findIndex((line) =>
+        /^\s*-\s+name:\s*Trigger Coolify deploy webhook\s*$/.test(line),
+      );
+      expect(
+        stepLineIndex,
+        "Expected step '- name: Trigger Coolify deploy webhook' in deploy-coolify.yml",
+      ).toBeGreaterThanOrEqual(0);
+
+      const stepIndent = lines[stepLineIndex].match(/^(\s*)/)?.[1].length ?? 0;
+      let runLineIndex = -1;
+      for (let i = stepLineIndex + 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (line.trim() === "") {
+          continue;
+        }
+        const lineIndent = line.match(/^(\s*)/)?.[1].length ?? 0;
+        if (lineIndent <= stepIndent) {
+          break;
+        }
+        if (/^\s+run:\s*\|/.test(line)) {
+          runLineIndex = i;
+          break;
+        }
+      }
+      expect(
+        runLineIndex,
+        "Expected a run: | block inside 'Trigger Coolify deploy webhook' step",
+      ).toBeGreaterThanOrEqual(0);
+
+      const runIndent = lines[runLineIndex].match(/^(\s*)/)?.[1].length ?? 0;
+      const scriptLines: string[] = [];
+
+      for (let i = runLineIndex + 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (line.trim() === "") {
+          scriptLines.push("");
+          continue;
+        }
+        const lineIndent = line.match(/^(\s*)/)?.[1].length ?? 0;
+        if (lineIndent <= runIndent) {
+          break;
+        }
+        scriptLines.push(line.slice(runIndent + 2));
+      }
+
+      return scriptLines.join("\n");
+    }
+
+    function runDeployScript(options: {
+      env: Record<string, string | undefined>;
+      curlStatus?: string;
+      curlExitCode?: number;
+      curlBody?: string;
+    }) {
+      const sandbox = mkdtempSync(join(tmpdir(), "deploy-coolify-test-"));
+      try {
+        const binDir = join(sandbox, "bin");
+        const argsLogPath = join(sandbox, "curl-args.log");
+        mkdirSync(binDir, { recursive: true });
+
+        const curlStubPath = join(binDir, "curl");
+        const curlStub = [
+          "#!/usr/bin/env bash",
+          "set -euo pipefail",
+          'output_file=""',
+          'printf \'%s\\n\' "$@" > "$STUB_CURL_ARGS_LOG"',
+          'while [ "$#" -gt 0 ]; do',
+          '  if [ "$1" = "--output" ] && [ "$#" -ge 2 ]; then',
+          '    output_file="$2"',
+          "    shift 2",
+          "    continue",
+          "  fi",
+          "  shift",
+          "done",
+          'if [ -n "$output_file" ]; then',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: bash parameter expansion
+          '  printf "%s" "${STUB_CURL_BODY:-}" > "$output_file"',
+          "fi",
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: bash parameter expansion
+          'if [ "${STUB_CURL_EXIT_CODE:-0}" -ne 0 ]; then',
+          '  echo "curl: (28) Operation timed out" >&2',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: bash parameter expansion
+          '  exit "${STUB_CURL_EXIT_CODE}"',
+          "fi",
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: bash parameter expansion
+          'printf "%s" "${STUB_CURL_STATUS:-200}"',
+          "",
+        ].join("\n");
+        writeFileSync(curlStubPath, curlStub, { encoding: "utf8", mode: 0o755 });
+
+        const script = extractDeployScript(readFileSync(deployWorkflowPath, "utf8"));
+        // biome-ignore lint/style/noProcessEnv: subprocess testing requires env options
+        const baseEnv = process.env;
+        const env: Record<string, string | undefined> = {
+          ...baseEnv,
+          PATH: `${binDir}:${baseEnv.PATH ?? ""}`,
+          COOLIFY_WEBHOOK_URL: "",
+          COOLIFY_TOKEN: "",
+          FORCE_DEPLOY: "false",
+          STUB_CURL_ARGS_LOG: argsLogPath,
+          STUB_CURL_STATUS: options.curlStatus ?? "200",
+          STUB_CURL_EXIT_CODE: String(options.curlExitCode ?? 0),
+          STUB_CURL_BODY: options.curlBody ?? "",
+          ...options.env,
+        };
+
+        const result = spawnSync("bash", ["-c", script], {
+          env,
+          encoding: "utf8",
+        });
+
+        const curlCalled = existsSync(argsLogPath);
+        const curlArgs = curlCalled
+          ? readFileSync(argsLogPath, "utf8").split("\n").filter(Boolean)
+          : [];
+
+        return { result, curlCalled, curlArgs };
+      } finally {
+        rmSync(sandbox, { recursive: true, force: true });
+      }
+    }
+
     it("exists and supports workflow_call and workflow_dispatch with optional force and secrets", () => {
       expect(existsSync(deployWorkflowPath)).toBe(true);
 
@@ -437,16 +575,28 @@ describe("Container Runtime & CI/CD Configurations", () => {
       expect(content).toContain("COOLIFY_WEBHOOK_URL:");
       expect(content).toContain("COOLIFY_TOKEN:");
       expect(content).toContain("required: false");
+      expect(content).toContain("permissions: {}");
+      expect(content).toContain("concurrency:");
+      expect(content).toContain("group: deploy-coolify");
+      expect(content).toContain("cancel-in-progress: false");
     });
 
-    it("skips cleanly when secrets are unset, handles force=true, sends Bearer auth, and fails loudly on non-2xx without leaking secrets", () => {
+    it("defines strict two-branch secret guards, POST with curl timeouts, and never leaks secrets", () => {
       expect(existsSync(deployWorkflowPath)).toBe(true);
 
       const content = readFileSync(deployWorkflowPath, "utf8");
-      // Secret-skip guard exits 0 cleanly
+      // Both-unset skip guard exits 0 cleanly
       expect(content).toMatch(
-        /-z "\$\{COOLIFY_WEBHOOK_URL:-\}"[\s\S]*-z "\$\{COOLIFY_TOKEN:-\}"[\s\S]*exit 0/,
+        /\[ -z "\$\{COOLIFY_WEBHOOK_URL:-\}" \] && \[ -z "\$\{COOLIFY_TOKEN:-\}" \][\s\S]*::notice::[\s\S]*exit 0/,
       );
+      // Single-secret misconfiguration fails loudly with ::error::
+      expect(content).toMatch(
+        /\[ -z "\$\{COOLIFY_WEBHOOK_URL:-\}" \] \|\| \[ -z "\$\{COOLIFY_TOKEN:-\}" \][\s\S]*::error::[\s\S]*exit 1/,
+      );
+      // Standardized POST webhook call with explicit curl flags and timeouts
+      expect(content).toContain("curl --silent --show-error --location");
+      expect(content).toContain("--connect-timeout 15 --max-time 60");
+      expect(content).toContain("--request POST");
       // Force query handling
       expect(content).toContain("force=true");
       // Bearer token auth header
@@ -458,6 +608,135 @@ describe("Container Runtime & CI/CD Configurations", () => {
       expect(content).not.toMatch(/echo[^\n]*\$\{?COOLIFY_TOKEN/);
       expect(content).not.toMatch(/echo[^\n]*\$\{?COOLIFY_WEBHOOK_URL/);
       expect(content).not.toMatch(/echo[^\n]*\$\{?target_url/);
+    });
+
+    it("skips cleanly with ::notice:: and does not invoke curl when both secrets are unset", () => {
+      const { result, curlCalled } = runDeployScript({
+        env: { COOLIFY_WEBHOOK_URL: "", COOLIFY_TOKEN: "" },
+      });
+
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("::notice::");
+      expect(curlCalled).toBe(false);
+    });
+
+    it("fails with ::error:: and does not invoke curl when only COOLIFY_WEBHOOK_URL is set", () => {
+      const webhookUrl = "https://coolify.example.com/api/v1/deploy?uuid=secret-uuid";
+      const { result, curlCalled } = runDeployScript({
+        env: { COOLIFY_WEBHOOK_URL: webhookUrl, COOLIFY_TOKEN: "" },
+      });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        "::error::Misconfigured Coolify deploy secrets: COOLIFY_WEBHOOK_URL and COOLIFY_TOKEN must either both be set or both be unset.",
+      );
+      expect(result.stderr).not.toContain(webhookUrl);
+      expect(curlCalled).toBe(false);
+    });
+
+    it("fails with ::error:: and does not invoke curl when only COOLIFY_TOKEN is set", () => {
+      const token = "super-secret-coolify-token";
+      const { result, curlCalled } = runDeployScript({
+        env: { COOLIFY_WEBHOOK_URL: "", COOLIFY_TOKEN: token },
+      });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        "::error::Misconfigured Coolify deploy secrets: COOLIFY_WEBHOOK_URL and COOLIFY_TOKEN must either both be set or both be unset.",
+      );
+      expect(result.stderr).not.toContain(token);
+      expect(curlCalled).toBe(false);
+    });
+
+    it("triggers POST webhook with strict flags, Bearer auth, and handles FORCE_DEPLOY=false/true", () => {
+      const webhookUrl = "https://coolify.example.com/api/v1/deploy?uuid=app-123";
+      const token = "tok-12345";
+
+      const normalDeploy = runDeployScript({
+        env: {
+          COOLIFY_WEBHOOK_URL: webhookUrl,
+          COOLIFY_TOKEN: token,
+          FORCE_DEPLOY: "false",
+        },
+        curlStatus: "200",
+      });
+      expect(normalDeploy.result.status).toBe(0);
+      expect(normalDeploy.result.stdout).toContain("HTTP 200");
+      expect(normalDeploy.curlCalled).toBe(true);
+      expect(normalDeploy.curlArgs).toContain("--silent");
+      expect(normalDeploy.curlArgs).toContain("--show-error");
+      expect(normalDeploy.curlArgs).toContain("--location");
+      expect(normalDeploy.curlArgs).toContain("--connect-timeout");
+      expect(normalDeploy.curlArgs).toContain("15");
+      expect(normalDeploy.curlArgs).toContain("--max-time");
+      expect(normalDeploy.curlArgs).toContain("60");
+      expect(normalDeploy.curlArgs).toContain("--request");
+      expect(normalDeploy.curlArgs).toContain("POST");
+      expect(normalDeploy.curlArgs).toContain(`Authorization: Bearer ${token}`);
+      expect(normalDeploy.curlArgs.at(-1)).toBe(webhookUrl);
+
+      const forcedDeploy = runDeployScript({
+        env: {
+          COOLIFY_WEBHOOK_URL: webhookUrl,
+          COOLIFY_TOKEN: token,
+          FORCE_DEPLOY: "true",
+        },
+        curlStatus: "200",
+      });
+      expect(forcedDeploy.result.status).toBe(0);
+      expect(forcedDeploy.curlCalled).toBe(true);
+      expect(forcedDeploy.curlArgs.at(-1)).toBe(`${webhookUrl}&force=true`);
+
+      const replacedForceDeploy = runDeployScript({
+        env: {
+          COOLIFY_WEBHOOK_URL: `${webhookUrl}&force=false`,
+          COOLIFY_TOKEN: token,
+          FORCE_DEPLOY: "true",
+        },
+        curlStatus: "200",
+      });
+      expect(replacedForceDeploy.result.status).toBe(0);
+      expect(replacedForceDeploy.curlArgs.at(-1)).toBe(`${webhookUrl}&force=true`);
+    });
+
+    it("fails loudly on non-2xx HTTP status without echoing secrets", () => {
+      const webhookUrl = "https://coolify.example.com/api/v1/deploy?uuid=secret-app";
+      const token = "secret-bearer-token-500";
+      const { result, curlCalled } = runDeployScript({
+        env: {
+          COOLIFY_WEBHOOK_URL: webhookUrl,
+          COOLIFY_TOKEN: token,
+        },
+        curlStatus: "500",
+      });
+
+      expect(result.status).toBe(1);
+      expect(curlCalled).toBe(true);
+      expect(result.stderr).toContain("500");
+      expect(result.stderr).not.toContain(webhookUrl);
+      expect(result.stderr).not.toContain(token);
+      expect(result.stdout).not.toContain(webhookUrl);
+      expect(result.stdout).not.toContain(token);
+    });
+
+    it("fails loudly on curl transport error (exit 28) without echoing secrets", () => {
+      const webhookUrl = "https://coolify.example.com/api/v1/deploy?uuid=secret-timeout";
+      const token = "secret-bearer-token-28";
+      const { result, curlCalled } = runDeployScript({
+        env: {
+          COOLIFY_WEBHOOK_URL: webhookUrl,
+          COOLIFY_TOKEN: token,
+        },
+        curlExitCode: 28,
+      });
+
+      expect(result.status).toBe(1);
+      expect(curlCalled).toBe(true);
+      expect(result.stderr).toMatch(/network or transport error/i);
+      expect(result.stderr).not.toContain(webhookUrl);
+      expect(result.stderr).not.toContain(token);
+      expect(result.stdout).not.toContain(webhookUrl);
+      expect(result.stdout).not.toContain(token);
     });
   });
 
