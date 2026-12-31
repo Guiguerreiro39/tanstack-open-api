@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.1.2](https://github.com/Guiguerreiro39/tanstack-open-api/compare/v0.1.1...v0.1.2) (2026-12-31)
+
+
+### Features
+
+* **ci:** add port-free contract dump sync and opt-in coolify deploy workflow ([b968722](https://github.com/Guiguerreiro39/tanstack-open-api/commit/b9687229dc1c8c0fc4270634f691bb2a736fb8da))
+* **hardening:** port kora ci guardrails, hygiene suites, and verification harness ([692236c](https://github.com/Guiguerreiro39/tanstack-open-api/commit/692236c42b13f30345b03a2642b7d09afb6e9c03))
+* **hardening:** wave 2 kora guardrails, worktree helper, and coolify strictness ([7d33eaf](https://github.com/Guiguerreiro39/tanstack-open-api/commit/7d33eaf85ea4c9fd1e14a2e1ac40431631117cc4))
+* **hygiene:** pin tailwind scan root, split vitest projects, and expand static guardrails ([91683bf](https://github.com/Guiguerreiro39/tanstack-open-api/commit/91683bf97ca6b6dc5047362915ed5c45b42fa4da))
+* **keyboard:** add navigation modifier helper and ui hygiene checks ([f08c4b1](https://github.com/Guiguerreiro39/tanstack-open-api/commit/f08c4b136a3b342d23f93827620f6f636f8f40ec))
+* **scripts:** add worktree helper with symlinked node_modules ([9abbc93](https://github.com/Guiguerreiro39/tanstack-open-api/commit/9abbc937135a0fd1b3b89c0d2ed6dd3eb3f2fb29))
+* **shared:** harden theme persistence and add sse and keyboard utilities ([aeae1c6](https://github.com/Guiguerreiro39/tanstack-open-api/commit/aeae1c6d06882e565227f4a8abf88a290d90d940))
+* **verify:** add executable bash 3.2 runtime verification harness ([f06e255](https://github.com/Guiguerreiro39/tanstack-open-api/commit/f06e255cb9b44692de147641cbed2aeeade7bb29))
+
+
+### Bug Fixes
+
+* **spec-42:** resolve two-axis code review bugs, smells, and hygiene gaps ([9cc0b40](https://github.com/Guiguerreiro39/tanstack-open-api/commit/9cc0b401acbb7594d186ddaa6b2d43b197ed135e))
+* **spec-51:** harden ui-hygiene ast checks and test assertions ([335552c](https://github.com/Guiguerreiro39/tanstack-open-api/commit/335552c843919bc5833ad58db03e2f158815ff9b))
+* **verify:** isolate production build env and fix printf option parsing ([e5c2466](https://github.com/Guiguerreiro39/tanstack-open-api/commit/e5c2466b7a505ea75efd81cb1ea9e49b6ebfb925))
+
+
+### Documentation
+
+* add frontend coding standards, glossary term, and agent friction notes ([5857b12](https://github.com/Guiguerreiro39/tanstack-open-api/commit/5857b12c6b9df481eb8033bdb49218d2f48e3e1b))
+
+
+### CI/CD & Governance
+
+* **biome:** enforce zero-warning checks, pin node 24, and fix worktree hooks ([4e9515f](https://github.com/Guiguerreiro39/tanstack-open-api/commit/4e9515fe63246010b5dbd0d15e6b60ebce83f676))
+* harden lefthook pre-push stdin and coolify deploy workflow ([c0320aa](https://github.com/Guiguerreiro39/tanstack-open-api/commit/c0320aad93b70c4e2ab959f66b5db362e81a3889))
+
 ## [0.1.1](https://github.com/Guiguerreiro39/tanstack-open-api/compare/v0.1.0...v0.1.1) (2026-11-16)
 
 
